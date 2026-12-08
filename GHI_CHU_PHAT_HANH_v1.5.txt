@@ -1,0 +1,5 @@
+Chao Editor 1.5
+
+- Mở PDF mặc định: bộ cài đăng ký Chao Editor là phần mềm mở được file .pdf và mở sẵn trang Ứng dụng mặc định của Windows để bạn chọn Chao Editor. Bấm đúp file PDF khi Chao Editor đang mở sẽ mở thành tab mới trong cửa sổ đang chạy.
+- Trang hiển thị nét hơn trên màn hình 2K/4K và theo đúng tỉ lệ hiển thị của Windows (125%, 150%...); phóng to được vẽ lại theo từng vùng nên nhanh và mượt hơn.
+- Giấy phép: Chao Editor là phần mềm tự do theo giấy phép GNU AGPL-3.0. Thư mục cài đặt có kèm file LICENSE và THIRD_PARTY_NOTICES.md; xem thông tin giấy phép và các thư viện sử dụng trong menu Giới thiệu.
