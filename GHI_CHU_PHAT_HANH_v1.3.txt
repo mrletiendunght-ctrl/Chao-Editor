@@ -1,0 +1,5 @@
+Chao Editor 1.3
+
+- Mở và xem PDF nhanh, mượt hơn: trang và thumbnail được vẽ song song ở nhiều tiến trình nền (tận dụng các nhân CPU), giao diện không còn bị đơ khi mở bản vẽ nặng. Trang trước/sau được vẽ sẵn để lật trang tức thì.
+- Zoom 25% đến 1600%, luôn nét: trang được vẽ lại theo đúng mức zoom và độ phân giải màn hình, phần đang xem được vẽ riêng ở độ nét đầy đủ. Ctrl + lăn chuột phóng quanh vị trí con trỏ.
+- Kéo trang bằng chuột: giữ chuột trái và kéo khi không bật chế độ chỉnh sửa (giữ con lăn và kéo được ở mọi chế độ).

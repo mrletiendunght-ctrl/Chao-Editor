@@ -1,0 +1,5 @@
+Chao Editor 1.2
+
+- Xóa trang: giờ xóa được một hoặc nhiều trang bất kỳ cùng lúc. Bấm Xóa trang (Ctrl+Del), tích chọn các trang trên thumbnail hoặc gõ số trang như 1, 3, 5-8, rồi bấm Xóa.
+- Có nút chọn nhanh: Chọn tất cả, Bỏ chọn, Trang lẻ, Trang chẵn.
+- Xóa nhiều trang chỉ tính một bước, Ctrl+Z khôi phục lại toàn bộ.
