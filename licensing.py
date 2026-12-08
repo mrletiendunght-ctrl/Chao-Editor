@@ -83,8 +83,13 @@ class LoginDialog(QDialog):
         title.setStyleSheet("font-size:18px; font-weight:bold;")
         v.addWidget(title)
         note = QLabel("Nhập email của bạn, phần mềm gửi mã 6 số vào hộp thư. Không cần mật khẩu email.\n\n"
-                      "Địa chỉ email, tên máy tính, phiên bản và thời điểm mở phần mềm sẽ được gửi "
-                      "cho người quản lý phần mềm.")
+                      "Dữ liệu cá nhân được thu thập: địa chỉ email, tên máy tính, phiên bản và thời điểm "
+                      "mở phần mềm. Mục đích duy nhất: xác nhận và quản lý quyền sử dụng phần mềm (giới hạn "
+                      "số máy, khóa tài khoản vi phạm). Dữ liệu lưu trên Google Sheet của người quản lý phần "
+                      "mềm, không bán hay chia sẻ cho bên khác và không dùng để gửi quảng cáo.\n\n"
+                      "Muốn xem, sửa hoặc xóa dữ liệu của mình, hãy trả lời thư chứa mã đăng nhập. "
+                      "Khi xóa, tài khoản sẽ không dùng được nữa.\n\n"
+                      "Bấm \"Gửi mã\" nghĩa là bạn đồng ý với việc xử lý dữ liệu nêu trên.")
         note.setWordWrap(True)
         v.addWidget(note)
 

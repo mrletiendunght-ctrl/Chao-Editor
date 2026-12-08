@@ -183,3 +183,12 @@ Chao Editor là phần mềm mã nguồn mở theo **GNU AGPL-3.0** (xem `LICENS
   cung cấp mã nguồn (kể cả phần đã sửa) cho người nhận.
 - Bản cài đặt chính thức có hệ thống tài khoản người dùng; địa chỉ máy chủ (`SERVER_URL` trong `license_config.py`)
   được để trống trong mã nguồn công khai. Để trống thì phần mềm không yêu cầu đăng nhập.
+
+## Mã nguồn các bản cũ
+
+| Bản | Mã nguồn |
+|---|---|
+| 1.5 trở đi | nhánh `main` (mỗi bản phát hành có thẻ tương ứng) |
+| 1.4 | nhánh [`ma-nguon-v1.4`](../../tree/ma-nguon-v1.4) |
+| 1.3 | nhánh [`ma-nguon-v1.3`](../../tree/ma-nguon-v1.3) |
+| 1.1, 1.2 | đã ngừng hỗ trợ; phần mềm tự cập nhật lên bản mới nhất |
