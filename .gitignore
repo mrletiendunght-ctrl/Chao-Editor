@@ -1,0 +1,9 @@
+*.bak-*
+main-1.py
+dist/
+build/
+__pycache__/
+*.pyc
+*.exe
+*.zip
+*.spec

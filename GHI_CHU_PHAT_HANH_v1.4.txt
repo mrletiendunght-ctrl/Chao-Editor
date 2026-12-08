@@ -1,0 +1,9 @@
+Chao Editor 1.4
+
+- Thanh ảnh trang bên trái luôn hiện đúng thứ tự trang của file đang mở, số trang ghi ngay dưới mỗi ảnh. Kéo thả ảnh trang để đổi chỗ (Ctrl+Z để hoàn tác).
+- Trích trang (Ctrl+Shift+E, menu Trang > Trích trang…): chọn trang bằng cách tích hoặc gõ "1-3, 7", rồi Sao chép hoặc Cắt các trang đó ra một file PDF mới.
+- Xóa chữ: quét chọn chữ, nhấn Delete, chọn trang áp dụng; chỉ xóa chữ, giữ nguyên đường và hình. Có thể chèn chữ thay thế ngay vào đúng chỗ vừa xóa.
+- Chèn chữ: chọn font, chiều cao, độ rộng, căn lề, màu; cỡ chữ tự lấy theo chữ vừa xóa hoặc chữ gần nhất; xem trước trên trang, kéo để dịch vị trí, áp dụng cho một hoặc nhiều trang.
+- Tìm và Thay thế (Ctrl+F / Ctrl+H): Tìm tiếp, Tìm tất cả, Thay thế, Thay tất cả; chữ mới giữ font, cỡ, màu và vị trí của chữ cũ. Tùy chọn phân biệt hoa/thường, khớp nguyên từ, phạm vi trang.
+- Nhấn Esc để hủy lệnh đang làm.
+- Tự cập nhật: ai bỏ lỡ nhiều bản sẽ được cài thẳng bản mới nhất, xem được ghi chú của tất cả các bản đã bỏ lỡ.
