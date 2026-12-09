@@ -72,7 +72,7 @@ Chọn **Tệp → Mở file Office…**. Phần mềm chuyển file sang PDF đ
 ### Lưu
 
 - **Ctrl+S**: lưu đè lên file đang mở.
-- **Ctrl+Shift+S**: lưu thành file mới.
+- **Ctrl+Shift+S** (nút **Lưu thành** trên thanh công cụ, hoặc **Tệp → Lưu thành…**): lưu thành file mới. Sau khi lưu, tab và tiêu đề cửa sổ chuyển sang file mới, file cũ giữ nguyên. Không lưu được lên file đang mở ở tab khác.
 - **Ctrl+Z**: hoàn tác, tối đa 20 bước cho mỗi file.
 
 > **Nên nhớ:** muốn giữ bản gốc thì dùng **Lưu thành** (Ctrl+Shift+S) trước khi sửa.

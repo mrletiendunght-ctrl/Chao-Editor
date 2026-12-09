@@ -2156,7 +2156,20 @@ class DocumentView(QWidget):
             return False
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
-        return self.write_to(path)
+        # Không ghi đè lên file đang mở ở tab khác (hai tab sẽ trỏ cùng một file)
+        key = os.path.normcase(os.path.abspath(path))
+        for i in range(self.main.tabs.count()):
+            w = self.main.tabs.widget(i)
+            if (isinstance(w, DocumentView) and w is not self and w.path
+                    and os.path.normcase(os.path.abspath(w.path)) == key):
+                QMessageBox.warning(
+                    self, APP_NAME, f"'{os.path.basename(path)}' đang mở ở một tab khác.\n"
+                    "Hãy đóng tab đó hoặc chọn tên file khác.")
+                return False
+        if not self.write_to(path):
+            return False
+        self.main.statusBar().showMessage(f"Đã lưu thành {path}", 5000)
+        return True
 
     def write_to(self, path):
         encryption = self.encryption
@@ -3030,7 +3043,7 @@ class MainWindow(QMainWindow):
                                          "Đọc file Word, Excel, PowerPoint")
         self.act_save = self._act("Lưu", lambda: self.on_cur("save"), "Ctrl+S", "Lưu file")
         self.act_save_as = self._act("Lưu thành…", lambda: self.on_cur("save_as"), "Ctrl+Shift+S",
-                                     "Lưu thành file khác")
+                                     "Lưu thành file mới (chọn tên và nơi lưu), tab chuyển sang file mới")
         self.act_close_tab = self._act("Đóng tab", lambda: self.close_tab(self.tabs.currentIndex()),
                                        "Ctrl+W", "Đóng file đang mở")
         self.act_next_tab = self._act("Tab tiếp theo", self.next_tab, "Ctrl+Tab")
@@ -3123,7 +3136,7 @@ class MainWindow(QMainWindow):
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.addToolBar(tb)
         layout = [
-            self.act_open, self.act_save, self.act_export, self.act_merge, None,
+            self.act_open, self.act_save, self.act_save_as, self.act_export, self.act_merge, None,
             self.act_undo, None,
             self.act_select, self.act_copy, self.act_cut, self.act_paste, None,
             self.act_tsel, self.act_text, self.act_replace, None,
