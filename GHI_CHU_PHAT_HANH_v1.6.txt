@@ -1,0 +1,4 @@
+Chao Editor 1.6
+
+- Thêm nút "Lưu thành" trên thanh công cụ (cạnh nút Lưu), cũng có trong Tệp → Lưu thành… và phím tắt Ctrl+Shift+S: lưu tài liệu thành file mới với tên và nơi lưu tùy chọn. Sau khi lưu, tab và tiêu đề cửa sổ chuyển sang file mới, file cũ giữ nguyên.
+- Không cho lưu đè lên một file đang mở ở tab khác, tránh hai tab cùng trỏ vào một file.
