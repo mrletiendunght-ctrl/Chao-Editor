@@ -17,17 +17,18 @@ import sys
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
 
 import pymupdf as fitz  # PyMuPDF (tên module mới; giữ alias fitz cho gọn)
-from PySide6.QtCore import Qt, QEvent, QPoint, QPointF, QRect, QRectF, QSize, QTimer, Signal
+from PySide6.QtCore import Qt, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QStandardPaths, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox,
-    QFileDialog,
+    QFileDialog, QGridLayout, QMenu,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea,
     QSlider, QSpinBox, QSplitter, QStyledItemDelegate, QStyleOptionViewItem,
@@ -38,6 +39,8 @@ from PySide6.QtWidgets import (
 import converter
 import fast_render
 import licensing
+import markup
+import theme
 import pdf_ops
 import updater
 import version
@@ -50,22 +53,6 @@ BASE_CAP = 3000  # cạnh dài tối đa (điểm ảnh) của ảnh nền cả 
 TILE = 512       # cạnh một ô ảnh nét (điểm ảnh thật của màn hình); các ô được vẽ song song ở nhiều nhân CPU
 TILE_CACHE = 192  # số ô ảnh nét giữ trong bộ nhớ (~1 MB/ô), kéo qua lại vùng đã xem là hiện ngay
 UNDO_LIMIT = 20
-
-STYLE = """
-QMainWindow, QDialog { background: #f3f4f6; }
-QToolBar { background: #ffffff; border-bottom: 1px solid #d0d4da; spacing: 4px; padding: 3px; }
-QToolButton { padding: 4px 8px; border-radius: 4px; }
-QToolButton:hover { background: #e3ecfb; }
-QToolButton:checked { background: #c9dcf8; }
-QMenuBar { background: #ffffff; }
-QPushButton { background: #ffffff; border: 1px solid #c0c6cf; border-radius: 4px; padding: 5px 12px; }
-QPushButton:hover { background: #e3ecfb; }
-QPushButton:default { background: #1a73e8; color: white; border-color: #1a73e8; }
-QPushButton:disabled { color: #999; }
-QListWidget { background: #e9ebef; border: none; }
-QTabBar::tab { padding: 6px 14px; }
-QTabBar::tab:selected { color: #1a73e8; font-weight: bold; }
-"""
 
 
 def unique_path(folder, name):
@@ -98,7 +85,16 @@ MODE_HINTS = {
     "text": "Chèn chữ: nhấp vào vị trí cần chèn (nhấp vào chỗ vừa xóa chữ để lấy đúng cỡ và vị trí). Esc để hủy.",
     "line": "Vẽ đường: kéo chuột từ điểm đầu đến điểm cuối. Sau đó chọn trang áp dụng.",
     "comment": "Ghi chú: kéo chuột khoanh vùng, nhập ghi chú. Sau đó chọn trang áp dụng.",
+    "hl": "Tô sáng: kéo chuột quét qua chữ cần tô. Bấm nút Màu để đổi màu. Esc để tắt.",
+    "ul": "Gạch chân: kéo chuột quét qua chữ cần gạch chân. Esc để tắt.",
+    "so": "Gạch ngang: kéo chuột quét qua chữ cần gạch bỏ. Esc để tắt.",
+    "rect": "Vẽ khung: kéo chuột từ góc này sang góc kia. Esc để tắt.",
+    "oval": "Vẽ elip / vòng tròn: kéo chuột khoanh vùng. Esc để tắt.",
+    "arrow": "Vẽ mũi tên: kéo chuột từ đuôi tới đầu mũi tên. Esc để tắt.",
+    "cloud": "Vẽ đám mây: kéo chuột khoanh vùng cần nhắc chỉnh sửa. Esc để tắt.",
+    "image": "Chèn ảnh: nhấp vào trang để đặt ảnh (hoặc kéo khung để chọn kích thước). Esc để tắt.",
 }
+SHAPE_PREVIEW = ("hl", "ul", "so", "rect", "oval", "arrow", "cloud", "image")
 
 
 def parse_pages(text, count):
@@ -513,7 +509,7 @@ class InsertTextPanel(QDialog):
 
         self.source_label = QLabel()
         self.source_label.setWordWrap(True)
-        self.source_label.setStyleSheet("color:#555;")
+        self.source_label.setStyleSheet("color:#8a8f98;")
         lay.addWidget(self.source_label)
         self.match_btn = QPushButton("Lấy cỡ chữ theo chữ gần nhất")
         self.match_btn.setToolTip("Lấy font, chiều cao, độ rộng, màu theo chữ đã xóa hoặc chữ gần vị trí chèn nhất")
@@ -820,13 +816,13 @@ class FindReplaceDialog(QDialog):
         lay.addLayout(brow)
 
         self.results = QListWidget()
-        self.results.setStyleSheet("QListWidget { background: #ffffff; }")
+        self.results.setStyleSheet("QListWidget { background: palette(base); }")
         self.results.setVisible(False)
         self.results.setMinimumHeight(160)
         self.results.currentRowChanged.connect(self._result_clicked)
         lay.addWidget(self.results)
         self.info = QLabel("")
-        self.info.setStyleSheet("color:#555;")
+        self.info.setStyleSheet("color:#8a8f98;")
         lay.addWidget(self.info)
         self._tab_changed(0)
 
@@ -1063,6 +1059,7 @@ class PageView(QLabel):
         self.shown_key = None
         self.overlay = None    # (QPixmap, QRectF) chữ xem trước khi chèn chữ
         self.focus_hl = None   # QRect kết quả tìm đang chọn (viền cam)
+        self.pen_color = QColor("#d32f2f")  # màu xem trước khi vẽ hình / tô chữ
         self.setStyleSheet("background:#525659;")
 
     dpr_changed = Signal()           # cửa sổ chuyển sang màn hình có độ phân giải / tỉ lệ khác
@@ -1196,7 +1193,40 @@ class PageView(QLabel):
             else:
                 p.setPen(QPen(QColor("#d32f2f"), 1.5, Qt.DashLine))
                 p.drawRect(QRect(self._start, self._end).normalized())
+        elif self.mode in SHAPE_PREVIEW and self._start is not None and self._end is not None:
+            self._paint_shape_preview(p)
         p.end()
+
+    def _paint_shape_preview(self, p):
+        """Hình xem trước khi đang kéo chuột ở các công cụ đánh dấu / vẽ hình / đặt dấu, ảnh."""
+        r = QRect(self._start, self._end).normalized()
+        c = QColor(self.pen_color)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        m = self.mode
+        if m in ("hl", "ul", "so"):
+            fill = QColor(c)
+            fill.setAlpha(70)
+            p.setPen(QPen(c, 1, Qt.DashLine))
+            p.setBrush(fill)
+            p.drawRect(r)
+        elif m == "arrow":
+            p.setPen(QPen(c, 2))
+            a, b = QPointF(self._start), QPointF(self._end)
+            p.drawLine(a, b)
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            n = max((dx * dx + dy * dy) ** 0.5, 1)
+            ux, uy = dx / n, dy / n
+            for s in (1, -1):
+                p.drawLine(b, QPointF(b.x() - 12 * ux + 6 * s * uy, b.y() - 12 * uy - 6 * s * ux))
+        elif m == "oval":
+            p.setPen(QPen(c, 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(r)
+        else:
+            p.setPen(QPen(c if m in ("rect", "cloud") else QColor("#1a73e8"), 2,
+                          Qt.SolidLine if m == "rect" else Qt.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(r)
 
     # ---------- kéo trang (pan) ----------
     def _pan_start(self, e):
@@ -1885,24 +1915,90 @@ class BatchExportDialog(QDialog):
 
 
 class MergePdfDialog(BatchExportDialog):
-    """Nối nhiều file PDF thành một, theo thứ tự trong danh sách."""
+    """Nối PDF theo thứ tự trong danh sách: thành một file mới, hoặc vào file đang mở.
+    File đang mở là một dòng (★) trong danh sách nên đặt được ở đầu, cuối hay giữa các file khác."""
+    CURRENT = "__current__"
 
-    def __init__(self, parent=None, files=()):
+    def __init__(self, parent=None, files=(), current=None):
         super().__init__(parent)
+        self.current = current      # DocumentView đang mở (None nếu chưa mở file nào)
         self.setWindowTitle("Nối file PDF")
         self.lbl_hint.setText(
-            "Thêm các file PDF cần nối (chọn được nhiều file cùng lúc). "
-            "File được nối theo thứ tự trong danh sách, có thể kéo thả để sắp xếp.")
+            "Thêm các file PDF cần nối (chọn được nhiều file cùng lúc). File được nối theo thứ tự "
+            "trong danh sách: kéo thả, hoặc chọn file rồi bấm Lên / Xuống để đổi thứ tự.")
+        root = self.layout()
+        self.rb_new = QRadioButton("Nối các file trong danh sách thành một file mới")
+        self.rb_into = QRadioButton("Nối vào file đang mở" +
+                                    (f": {current.name()}" if current is not None else " (chưa mở file nào)"))
+        self.rb_into.setEnabled(current is not None)
+        mode_box = QVBoxLayout()
+        mode_box.addWidget(self.rb_new)
+        mode_box.addWidget(self.rb_into)
+        root.insertLayout(1, mode_box)
+        self.rb_new.setChecked(True)
+        self.rb_into.toggled.connect(self.on_mode)
+
         self.rb_merge.setChecked(True)
         self.rb_merge.hide()  # luôn nối; chỉ cần nhãn cho ô tên file
-        self.mrow.insertWidget(0, QLabel("Tên file sau khi nối:"))
+        self.name_label = QLabel("Tên file sau khi nối:")
+        self.mrow.insertWidget(0, self.name_label)
         self.rb_sep.hide()
+        self.cb_open = QCheckBox("Mở file vừa nối")
+        self.cb_open.setChecked(True)
+        root.insertWidget(root.indexOf(self.progress), self.cb_open)
         # Đường dẫn dài: rút gọn ở giữa để luôn thấy tên file
         self.list.setTextElideMode(Qt.ElideMiddle)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.btn_go.setText("Nối PDF")
+        sort_btn = QPushButton("Sắp xếp theo tên")
+        sort_btn.clicked.connect(self.sort_by_name)
+        for i in range(root.count()):
+            item = root.itemAt(i)
+            lay = item.layout() if item is not None else None
+            if lay is not None and any(isinstance(lay.itemAt(k).widget(), QPushButton)
+                                       and lay.itemAt(k).widget().text() == "Xóa hết" for k in range(lay.count())):
+                lay.addWidget(sort_btn)
+                break
+        if current is not None:
+            self.add_current()
+            if current.path:
+                self.out_edit.setText(os.path.dirname(current.path))
         for f in files:
             self.add_path(f)
+
+    # ---- dòng "file đang mở" ----
+    def current_row(self):
+        for i in range(self.list.count()):
+            if self.list.item(i).data(Qt.UserRole) == self.CURRENT:
+                return i
+        return -1
+
+    def add_current(self, row=0):
+        if self.current is None or self.current_row() >= 0:
+            return
+        it = QListWidgetItem(f"★ File đang mở: {self.current.name()} ({self.current.doc.page_count} trang)")
+        it.setData(Qt.UserRole, self.CURRENT)
+        f = it.font()
+        f.setBold(True)
+        it.setFont(f)
+        it.setForeground(QColor("#1a73e8"))
+        self.list.insertItem(row, it)
+
+    def on_mode(self, *_):
+        into = self.rb_into.isChecked()
+        if into:
+            self.add_current()
+        for w in (self.name_label, self.name_edit, self.out_edit, self.cb_open):
+            w.setEnabled(not into)
+        self.btn_go.setText("Nối vào file đang mở" if into else "Nối PDF")
+
+    def sort_by_name(self):
+        items = [self.list.takeItem(0) for _ in range(self.list.count())]
+        cur = [it for it in items if it.data(Qt.UserRole) == self.CURRENT]
+        rest = sorted((it for it in items if it.data(Qt.UserRole) != self.CURRENT),
+                      key=lambda it: os.path.basename(it.text()).lower())
+        for it in cur + rest:   # file đang mở giữ ở đầu
+            self.list.addItem(it)
 
     def add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Chọn các file PDF", "", "PDF (*.pdf)")
@@ -1913,16 +2009,30 @@ class MergePdfDialog(BatchExportDialog):
         if Path(p).suffix.lower() != ".pdf":
             self.log.append(f"Bỏ qua (không phải PDF): {p}")
             return
+        if self.current is not None and self.current.path and \
+                os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(self.current.path)):
+            self.add_current()   # chính là file đang mở: dùng dòng ★ (có cả phần đã sửa chưa lưu)
+            return
         super().add_path(p)
 
+    # ---- nối ----
+    def entries(self):
+        return [(self.list.item(i).data(Qt.UserRole) == self.CURRENT, self.list.item(i).text())
+                for i in range(self.list.count())]
+
     def run_export(self):
-        items = [self.list.item(i).text() for i in range(self.list.count())]
+        into = self.rb_into.isChecked()
+        if into:
+            self.add_current()
+        items = self.entries()
         if len(items) < 2:
-            QMessageBox.information(self, APP_NAME, "Hãy thêm ít nhất hai file PDF.")
+            QMessageBox.information(self, APP_NAME, "Hãy thêm ít nhất hai file PDF (tính cả file đang mở).")
             return
         # Kiểm tra trước: một file lỗi thì không nối, tránh tạo file thiếu trang
         bad = []
-        for p in items:
+        for is_cur, p in items:
+            if is_cur:
+                continue
             try:
                 with fitz.open(p) as d:
                     if d.needs_pass:
@@ -1932,7 +2042,335 @@ class MergePdfDialog(BatchExportDialog):
         if bad:
             QMessageBox.warning(self, APP_NAME, "Chưa nối được:\n" + "\n".join(bad))
             return
-        super().run_export()
+        self.btn_go.setEnabled(False)
+        self.log.clear()
+        self.progress.setRange(0, len(items))
+        out = fitz.open()
+        try:
+            for i, (is_cur, p) in enumerate(items, 1):
+                self.log.append(f"[{i}/{len(items)}] {os.path.basename(p) if not is_cur else self.current.name()}")
+                QApplication.processEvents()
+                if is_cur:
+                    with fitz.open(stream=self.current.doc.tobytes(), filetype="pdf") as src:
+                        out.insert_pdf(src)
+                else:
+                    with fitz.open(p) as src:
+                        out.insert_pdf(src)
+                self.progress.setValue(i)
+            if into:
+                pos = 0   # trang đầu của file đang mở trong file mới
+                for is_cur, p in items:
+                    if is_cur:
+                        break
+                    with fitz.open(p) as src:
+                        pos += src.page_count
+                self.current.replace_doc(out.tobytes(garbage=3, deflate=True), pos)
+                self.log.append(f"Xong: file đang mở giờ có {out.page_count} trang (chưa lưu). "
+                                "Bấm Lưu (Ctrl+S) để ghi lại, Ctrl+Z để hoàn tác.")
+                self.accept()
+                return
+            name = self.name_edit.text().strip() or "Tai-lieu-gop.pdf"
+            if not name.lower().endswith(".pdf"):
+                name += ".pdf"
+            out_dir = self.out_edit.text().strip() or os.path.dirname(next(p for c, p in items if not c))
+            os.makedirs(out_dir, exist_ok=True)
+            final = unique_path(out_dir, name)
+            out.save(final, garbage=3, deflate=True)
+            self.log.append(f"Xong: {out.page_count} trang → {final}")
+            if self.cb_open.isChecked() and self.parent() is not None:
+                self.parent().open_path(final)
+                self.accept()
+        except Exception as e:  # noqa: BLE001
+            self.log.append(f"LỖI khi nối: {e}")
+        finally:
+            out.close()
+            self.btn_go.setEnabled(True)
+
+
+def split_ranges(count, kind, value):
+    """Chia count trang thành các nhóm liên tiếp [(đầu, cuối)] (từ 0).
+    kind: 'every' (mỗi value trang), 'single' (từng trang), 'at' (tách ngay trước các trang trong chuỗi value)."""
+    if kind == "single":
+        return [(i, i) for i in range(count)]
+    if kind == "every":
+        n = max(1, int(value))
+        return [(i, min(i + n, count) - 1) for i in range(0, count, n)]
+    cuts = sorted({p for p in parse_pages(value, count) if p > 0})   # trang 1 không tách được
+    starts = [0] + cuts
+    return [(a, (starts[k + 1] - 1) if k + 1 < len(starts) else count - 1) for k, a in enumerate(starts)]
+
+
+class SplitPdfDialog(QDialog):
+    """Tách một file PDF thành nhiều file nhỏ: mỗi N trang, từng trang, hoặc tại các trang chỉ định."""
+
+    def __init__(self, parent, count, base, folder):
+        super().__init__(parent)
+        self.setWindowTitle("Tách PDF thành nhiều file")
+        self.count = count
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(f"File đang mở có {count} trang. Cách tách:"))
+
+        self.r_every = QRadioButton("Mỗi")
+        self.every = QSpinBox()
+        self.every.setRange(1, max(1, count))
+        self.every.setValue(min(10, max(1, count)))
+        row = QHBoxLayout()
+        row.addWidget(self.r_every)
+        row.addWidget(self.every)
+        row.addWidget(QLabel("trang một file"))
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        self.r_single = QRadioButton("Mỗi trang một file")
+        lay.addWidget(self.r_single)
+
+        self.r_at = QRadioButton("Tách tại trang:")
+        self.at = QLineEdit()
+        self.at.setPlaceholderText("ví dụ: 50  hoặc  20, 50, 80")
+        self.at.textEdited.connect(lambda *_: self.r_at.setChecked(True))
+        row = QHBoxLayout()
+        row.addWidget(self.r_at)
+        row.addWidget(self.at, 1)
+        lay.addLayout(row)
+        lay.addWidget(QLabel("   (trang ghi ở đây sẽ là trang đầu của file mới, ví dụ 50 → trang 1-49 và 50-hết)"))
+        self.r_every.setChecked(True)
+        self.every.valueChanged.connect(lambda *_: self.r_every.setChecked(True))
+
+        lay.addWidget(QLabel("Lưu vào thư mục:"))
+        row = QHBoxLayout()
+        self.folder = QLineEdit(folder)
+        pick = QPushButton("Chọn…")
+        pick.clicked.connect(self.pick_folder)
+        row.addWidget(self.folder, 1)
+        row.addWidget(pick)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Tên file bắt đầu bằng:"))
+        self.prefix = QLineEdit(base)
+        row.addWidget(self.prefix, 1)
+        lay.addLayout(row)
+        self.cb_open = QCheckBox("Mở thư mục sau khi tách xong")
+        self.cb_open.setChecked(True)
+        lay.addWidget(self.cb_open)
+
+        self.summary = QLabel()
+        self.summary.setStyleSheet("color: #1a73e8; font-weight: bold;")
+        lay.addWidget(self.summary)
+        for sig in (self.r_every.toggled, self.r_single.toggled, self.r_at.toggled,
+                    self.every.valueChanged, self.at.textChanged, self.prefix.textChanged):
+            sig.connect(self.update_summary)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        ok, cancel = QPushButton("Tách"), QPushButton("Hủy")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept_check)
+        cancel.clicked.connect(self.reject)
+        row.addWidget(ok)
+        row.addWidget(cancel)
+        lay.addLayout(row)
+        self.update_summary()
+
+    def pick_folder(self):
+        d = QFileDialog.getExistingDirectory(self, "Chọn thư mục lưu các file tách", self.folder.text())
+        if d:
+            self.folder.setText(d)
+
+    def choice(self):
+        if self.r_single.isChecked():
+            return "single", None
+        if self.r_at.isChecked():
+            return "at", self.at.text()
+        return "every", self.every.value()
+
+    def ranges(self):
+        return split_ranges(self.count, *self.choice())
+
+    def file_name(self, k, a, b, total):
+        width = max(2, len(str(total)))
+        pages = f"trang {a + 1}" if a == b else f"trang {a + 1}-{b + 1}"
+        return f"{self.prefix.text().strip() or 'tach'}_{k + 1:0{width}d} ({pages}).pdf"
+
+    def update_summary(self, *_):
+        r = self.ranges()
+        if len(r) < 2:
+            self.summary.setText("Cách tách này chỉ ra 1 file. Hãy chọn lại.")
+            return
+        names = [self.file_name(k, a, b, len(r)) for k, (a, b) in enumerate(r)]
+        shown = ", ".join(names[:2]) + (f", … {names[-1]}" if len(names) > 2 else "")
+        self.summary.setText(f"Sẽ tạo {len(r)} file: {shown}")
+
+    def accept_check(self):
+        kind, value = self.choice()
+        if kind == "at" and not parse_pages(value, self.count):
+            QMessageBox.warning(self, APP_NAME, "Hãy nhập trang cần tách, ví dụ: 50 hoặc 20, 50, 80")
+            self.at.setFocus()
+            return
+        if len(self.ranges()) < 2:
+            QMessageBox.warning(self, APP_NAME, "Cách tách này chỉ ra 1 file. Hãy chọn lại.")
+            return
+        if not self.folder.text().strip():
+            QMessageBox.warning(self, APP_NAME, "Hãy chọn thư mục lưu.")
+            return
+        self.accept()
+
+
+LAYOUTS = ("single", "continuous", "facing", "cont_facing")
+CONTINUOUS = ("continuous", "cont_facing")
+FACING = ("facing", "cont_facing")
+SIDE_CAP = 2000             # cạnh dài tối đa (điểm ảnh) của ảnh các trang phụ (không phải trang đang sửa)
+SIDE_CACHE_BYTES = 350 << 20  # bộ nhớ tối đa cho ảnh các trang phụ
+
+
+class PagesCanvas(QWidget):
+    """Vùng vẽ chứa các trang theo bố cục: một trang, cuộn liên tục, hai trang, hai trang liên tục.
+    Trang đang sửa là khung PageView (child) đặt đúng chỗ; các trang khác được vẽ bằng ảnh nền."""
+    GAP = 14
+    MARGIN = 12
+    page_clicked = Signal(int)          # nhấp vào một trang không phải trang đang sửa
+    page_double_clicked = Signal(int)
+
+    def __init__(self, owner, child=None):
+        super().__init__()
+        self.owner = owner
+        self.child = child
+        if child is not None:
+            child.setParent(self)
+        self.mode = "single"
+        self.cover = False
+        self.zoom = 1.0
+        self.current = 0
+        self.rects = {}       # chỉ số trang -> QRect
+        self.row_of = {}      # chỉ số trang -> số hàng
+        self.rows = []
+        self._pan = None
+        self.scroll_area = None
+
+    def build_rows(self, n):
+        if self.mode in FACING:
+            first = [[0]] if self.cover and n else []
+            start = 1 if self.cover else 0
+            rows = first + [list(range(i, min(i + 2, n))) for i in range(start, n, 2)]
+        else:
+            rows = [[i] for i in range(n)]
+        if self.mode not in CONTINUOUS:
+            rows = [r for r in rows if self.current in r] or [[self.current]]
+        return rows
+
+    def relayout(self):
+        doc = self.owner.doc
+        if not doc:
+            return
+        n = doc.page_count
+        self.current = max(0, min(self.current, n - 1))
+        self.rows = self.build_rows(n)
+        z = self.zoom
+        sizes = {}
+        for row in self.rows:
+            for i in row:
+                r = doc[i].rect
+                sizes[i] = (max(1, round(r.width * z)), max(1, round(r.height * z)))
+        widths = [sum(sizes[i][0] for i in row) + self.GAP * (len(row) - 1) for row in self.rows]
+        # Hàng hai trang mà chỉ có một trang (bìa, trang cuối lẻ): chừa chỗ như hàng đủ hai trang
+        if self.mode in FACING:
+            slot = max(sizes[i][0] for i in sizes)
+            widths = [max(w, slot * 2 + self.GAP) for w in widths]
+        total_w = max(widths) + 2 * self.MARGIN
+        y = self.MARGIN
+        self.rects, self.row_of = {}, {}
+        for k, row in enumerate(self.rows):
+            h = max(sizes[i][1] for i in row)
+            used = sum(sizes[i][0] for i in row) + self.GAP * (len(row) - 1)
+            if self.mode in FACING and len(row) == 1:
+                slot = (widths[k] - self.GAP) // 2
+                lone_right = self.cover and row[0] == 0
+                x = (total_w - widths[k]) // 2 + (slot + self.GAP if lone_right else 0) + (slot - sizes[row[0]][0]) // 2
+            else:
+                x = (total_w - used) // 2
+            for i in row:
+                w, hh = sizes[i]
+                self.rects[i] = QRect(x, y + (h - hh) // 2, w, hh)
+                self.row_of[i] = k
+                x += w + self.GAP
+            y += h + self.GAP
+        self.setFixedSize(total_w, y - self.GAP + self.MARGIN)
+        if self.child is not None and self.current in self.rects:
+            self.child.move(self.rects[self.current].topLeft())
+        self.update()
+
+    def page_at(self, pos, nearest=False):
+        best, best_d = None, None
+        for i, r in self.rects.items():
+            if r.contains(pos):
+                return i
+            if nearest:
+                dy = max(r.top() - pos.y(), 0, pos.y() - r.bottom())
+                dx = max(r.left() - pos.x(), 0, pos.x() - r.right())
+                d = dx * dx + dy * dy
+                if best_d is None or d < best_d:
+                    best, best_d = i, d
+        return best
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        area = event.rect()
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        for i, r in self.rects.items():
+            if (self.child is not None and i == self.current) or not r.intersects(area.adjusted(-4, -4, 4, 4)):
+                continue
+            p.fillRect(r.adjusted(2, 2, 3, 3), QColor(0, 0, 0, 40))   # bóng đổ nhẹ
+            pm = self.owner.side_image(i, self)
+            if pm is not None and not pm.isNull():
+                p.drawPixmap(QRectF(r), pm, QRectF(pm.rect()))
+            else:
+                p.fillRect(r, QColor("#ffffff"))
+        if self.child is not None and self.current in self.rects:
+            r = self.rects[self.current]
+            p.fillRect(r.adjusted(2, 2, 3, 3), QColor(0, 0, 0, 40))
+        p.end()
+
+    # Kéo để di chuyển trang (như bàn tay) ở khoảng trống / trang phụ; nhấp trang phụ để chọn trang đó
+    def mousePressEvent(self, e):
+        if self.scroll_area is not None and e.button() in (Qt.LeftButton, Qt.MiddleButton):
+            h, v = self.scroll_area.horizontalScrollBar(), self.scroll_area.verticalScrollBar()
+            self._pan = (e.globalPosition().toPoint(), h.value(), v.value(), e.position().toPoint())
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def mouseMoveEvent(self, e):
+        if self._pan is None:
+            return
+        start, h0, v0, _ = self._pan
+        d = e.globalPosition().toPoint() - start
+        self.scroll_area.horizontalScrollBar().setValue(h0 - d.x())
+        self.scroll_area.verticalScrollBar().setValue(v0 - d.y())
+
+    def mouseReleaseEvent(self, e):
+        if self._pan is None:
+            return
+        start, _, _, pos = self._pan
+        self._pan = None
+        self.unsetCursor()
+        if (e.globalPosition().toPoint() - start).manhattanLength() < 4 and e.button() == Qt.LeftButton:
+            i = self.page_at(pos)
+            if i is not None:
+                self.page_clicked.emit(i)
+
+    def mouseDoubleClickEvent(self, e):
+        i = self.page_at(e.position().toPoint())
+        if i is not None:
+            self.page_double_clicked.emit(i)
+
+
+class SplitScroll(QScrollArea):
+    """Khung xem thứ hai khi chia đôi màn hình: cuộn, kéo, Ctrl + lăn chuột để phóng to / thu nhỏ."""
+    zoom_step = Signal(int)
+
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier and e.angleDelta().y():
+            self.zoom_step.emit(1 if e.angleDelta().y() > 0 else -1)
+            e.accept()
+            return
+        super().wheelEvent(e)
 
 
 class PageScroll(QScrollArea):
@@ -1946,6 +2384,7 @@ class PageScroll(QScrollArea):
     def __init__(self):
         super().__init__()
         self._last_step = 0.0
+        self.paging = True        # False ở chế độ cuộn liên tục: lăn chuột chỉ cuộn, không lật trang
         self.wheel_anchor = None  # vị trí chuột khi Ctrl + lăn, để zoom quanh điểm đó
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
 
@@ -1965,6 +2404,8 @@ class PageScroll(QScrollArea):
             self.wheel_anchor = None
             e.accept()
             return
+        if not self.paging:
+            return super().wheelEvent(e)
         at_top = bar.value() <= bar.minimum()
         at_bottom = bar.value() >= bar.maximum()
         step = 0
@@ -2084,8 +2525,20 @@ class DocumentView(QWidget):
         self._pv = None            # bộ nhớ đệm ảnh chữ xem trước: (khóa, ảnh, khung so với điểm neo)
         self._drag_anchor0 = None
         self.find_hits = ([], None)  # kết quả Tìm trên trang đang xem: (danh sách, kết quả đang chọn)
+        self._side = OrderedDict()   # ảnh các trang phụ: (token, trang, tỉ lệ) -> QPixmap
+        self._side_bytes = 0
+        self._side_inflight = set()
+        self._side_failed = set()
+        self.canvas = PagesCanvas(self, self.view)
+        self.canvas.mode = main.view_layout
+        self.canvas.cover = main.cover_page
+        self.canvas.page_clicked.connect(self.make_current)
         self.scroll = PageScroll()
-        self.scroll.setWidget(self.view)
+        self.scroll.setWidget(self.canvas)
+        self.scroll.setObjectName("pageArea")
+        self.scroll.viewport().setObjectName("pageViewport")
+        self.canvas.scroll_area = self.scroll
+        self.scroll.paging = self.canvas.mode not in CONTINUOUS
         self.scroll.setWidgetResizable(False)
         self.scroll.setAlignment(Qt.AlignCenter)
         self.scroll.page_step.connect(self.on_wheel_step)
@@ -2095,6 +2548,32 @@ class DocumentView(QWidget):
         self.scroll.horizontalScrollBar().valueChanged.connect(lambda *_: self._detail_timer.start())
         self.scroll.verticalScrollBar().valueChanged.connect(lambda *_: self._detail_timer.start())
         self.view.scroll_area = self.scroll
+        # Cuộn liên tục: trang ở giữa khung nhìn trở thành trang đang sửa
+        self._track_timer = QTimer(self)
+        self._track_timer.setSingleShot(True)
+        self._track_timer.setInterval(60)
+        self._track_timer.timeout.connect(self._track_current)
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda *_: self._track_timer.start())
+        self.scroll.horizontalScrollBar().valueChanged.connect(lambda *_: self._track_timer.start())
+
+        # Khung xem thứ hai (chia đôi màn hình), ẩn khi chưa chia
+        self.split_canvas = PagesCanvas(self)
+        self.split_canvas.mode = "continuous"
+        self.split_canvas.page_double_clicked.connect(self.go_to)
+        self.split_scroll = SplitScroll()
+        self.split_scroll.setWidget(self.split_canvas)
+        self.split_scroll.setObjectName("pageArea")
+        self.split_scroll.viewport().setObjectName("pageViewport")
+        self.split_scroll.setAlignment(Qt.AlignCenter)
+        self.split_canvas.scroll_area = self.split_scroll
+        self.split_scroll.zoom_step.connect(self.split_zoom_step)
+        self.split_scroll.setToolTip("Khung xem thứ hai: kéo để di chuyển, Ctrl + lăn chuột để phóng to / thu nhỏ, "
+                                     "nhấp đúp một trang để mở trang đó ở khung chính")
+        self.split_scroll.hide()
+        self.split_zoom = None
+        self.view_split = QSplitter(Qt.Vertical)
+        self.view_split.addWidget(self.scroll)
+        self.view_split.addWidget(self.split_scroll)
 
         self.thumbs = ThumbList()
         self.thumbs.setIconSize(QSize(110, 150))
@@ -2106,7 +2585,7 @@ class DocumentView(QWidget):
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(self.thumbs)
-        splitter.addWidget(self.scroll)
+        splitter.addWidget(self.view_split)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([180, 900])
         lay = QVBoxLayout(self)
@@ -2260,6 +2739,10 @@ class DocumentView(QWidget):
             except Exception:
                 src = None  # không ghi được file tạm: vẽ trong tiến trình chính
         self.render_src, self.render_token = src, token
+        self._side.clear()
+        self._side_bytes = 0
+        self._side_inflight.clear()
+        self._side_failed.clear()
         self._base_cache.clear()
         self._base_failed.clear()
         self._tiles.clear()
@@ -2324,6 +2807,9 @@ class DocumentView(QWidget):
         z = self.zoom / 100
         self.view.zoom = z
         self.view.setFixedSize(max(1, round(rect.width * z)), max(1, round(rect.height * z)))
+        self.canvas.zoom, self.canvas.current = z, self.page_idx
+        self.canvas.relayout()
+        self.relayout_split()
         key = (self.render_token, self.page_idx)
         keep_tiles = False
         if self.view.shown_key != key:
@@ -2337,7 +2823,9 @@ class DocumentView(QWidget):
                 keep_tiles = True
                 self.view.update()
             else:
-                self.view.set_images(self._thumbs.images.get(self.page_idx), None)
+                side = [pm for k, pm in self._side.items() if k[:2] == key]
+                self.view.set_images(max(side, key=lambda pm: pm.width()) if side
+                                     else self._thumbs.images.get(self.page_idx), None)
             self.view.shown_key = key
         else:
             self.view.update()
@@ -2482,9 +2970,150 @@ class DocumentView(QWidget):
         self.thumbs.setCurrentRow(idx)
         self._refreshing = False
         # Đặt thanh cuộn sau khi giao diện đã cập nhật kích thước trang
-        QTimer.singleShot(0, lambda: self._set_scroll_bottom() if bottom else
-                          self.scroll.verticalScrollBar().setValue(0))
+        if self.canvas.mode in CONTINUOUS:
+            QTimer.singleShot(0, lambda i=idx: self._scroll_to_page(i))
+        else:
+            QTimer.singleShot(0, lambda: self._set_scroll_bottom() if bottom else
+                              self.scroll.verticalScrollBar().setValue(0))
         self._notify()
+
+    def _scroll_to_page(self, idx):
+        r = self.canvas.rects.get(idx)
+        if r is None:
+            return
+        self._tracking_off = True
+        self.scroll.verticalScrollBar().setValue(r.top() - PagesCanvas.MARGIN)
+        vp = self.scroll.viewport().width()
+        if r.width() > vp or r.left() < self.scroll.horizontalScrollBar().value():
+            self.scroll.horizontalScrollBar().setValue(r.left() - PagesCanvas.MARGIN)
+        self._tracking_off = False
+
+    def make_current(self, idx):
+        """Đổi trang đang sửa mà không cuộn khung xem (nhấp vào trang khác, hoặc cuộn liên tục)."""
+        if not self.doc or idx == self.page_idx or not (0 <= idx < self.doc.page_count):
+            return
+        self.page_idx = idx
+        self.sel_pdf = None
+        self.view.clear_selection()
+        h, v = self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value()
+        self.render_page()
+        self.scroll.horizontalScrollBar().setValue(h)
+        self.scroll.verticalScrollBar().setValue(v)
+        self._thumbs.prioritize(idx)
+        self._refreshing = True
+        self.thumbs.setCurrentRow(idx)
+        self._refreshing = False
+        self._notify()
+
+    def _track_current(self):
+        if (getattr(self, "_tracking_off", False) or self.canvas.mode not in CONTINUOUS or not self.doc
+                or self.view._op is not None or self.view.sel is not None or self.text_panel is not None):
+            return
+        vp = self.scroll.viewport()
+        c = self.canvas.mapFrom(vp, QPoint(vp.width() // 2, vp.height() // 3))
+        i = self.canvas.page_at(c, nearest=True)
+        rows = self.canvas.row_of
+        if i is not None and rows.get(i) == rows.get(self.page_idx):
+            return   # trang đang sửa vẫn ở hàng đang xem (hai trang): giữ nguyên
+        if i is not None and i != self.page_idx:
+            self.make_current(i)
+
+    # ================= bố cục trang / chia đôi màn hình =================
+    def set_layout(self, mode, cover):
+        if not self.doc:
+            return
+        self.canvas.mode, self.canvas.cover = mode, cover
+        self.scroll.paging = mode not in CONTINUOUS
+        self.render_page()
+        if mode in CONTINUOUS:
+            QTimer.singleShot(0, lambda: self._scroll_to_page(self.page_idx))
+
+    def set_split(self, orient):
+        """orient: None (bỏ chia), Qt.Vertical (trên / dưới) hoặc Qt.Horizontal (trái / phải)."""
+        if orient is None:
+            self.split_scroll.hide()
+            return
+        self.view_split.setOrientation(orient)
+        if self.split_zoom is None:
+            self.split_zoom = self.zoom
+        self.split_scroll.show()
+        total = self.view_split.height() if orient == Qt.Vertical else self.view_split.width()
+        self.view_split.setSizes([total // 2, total - total // 2])
+        self.relayout_split()
+        QTimer.singleShot(0, lambda: self._split_scroll_to(self.page_idx))
+
+    def split_on(self):
+        return not self.split_scroll.isHidden()
+
+    def split_orientation(self):
+        return self.view_split.orientation() if self.split_on() else None
+
+    def relayout_split(self):
+        if not self.split_on() or not self.doc:
+            return
+        c = self.split_canvas
+        c.mode = "cont_facing" if self.canvas.mode in FACING else "continuous"
+        c.cover = self.canvas.cover
+        c.zoom = (self.split_zoom or self.zoom) / 100
+        c.relayout()
+
+    def _split_scroll_to(self, idx):
+        r = self.split_canvas.rects.get(idx)
+        if r is not None:
+            self.split_scroll.verticalScrollBar().setValue(r.top() - PagesCanvas.MARGIN)
+
+    def split_zoom_step(self, d):
+        cur = self.split_zoom or self.zoom
+        i = min(range(len(ZOOMS)), key=lambda k: abs(ZOOMS[k] - cur))
+        new = ZOOMS[max(0, min(len(ZOOMS) - 1, i + d))]
+        if new == cur:
+            return
+        bar = self.split_scroll.verticalScrollBar()
+        frac = bar.value() / max(1, self.split_canvas.height())
+        self.split_zoom = new
+        self.relayout_split()
+        bar.setValue(round(frac * self.split_canvas.height()))
+        self.main.statusBar().showMessage(f"Khung xem thứ hai: {new}%", 2000)
+
+    # ---------- ảnh các trang phụ (không phải trang đang sửa) ----------
+    def side_image(self, idx, canvas):
+        """Ảnh trang idx cho vùng vẽ canvas. Chưa có thì gửi vẽ ở tiến trình nền, tạm dùng ảnh mờ hơn."""
+        if not self.doc or not (0 <= idx < self.doc.page_count):
+            return None
+        r = self.doc[idx].rect
+        dpr = max(1.0, canvas.devicePixelRatioF())
+        scale = round(min(canvas.zoom * dpr, SIDE_CAP / max(r.width, r.height, 1)), 4)
+        key = (self.render_token, idx, scale)
+        if key in self._side:
+            self._side.move_to_end(key)
+            return self._side[key]
+        if key not in self._side_inflight and key not in self._side_failed:
+            self._side_inflight.add(key)
+            self._render_job((self.render_src, self.render_token, idx, scale, None),
+                             lambda res, err, k=key: self._got_side(k, res, err))
+        alt = [pm for k, pm in self._side.items() if k[:2] == key[:2]]
+        alt += [pm for k, pm in self._base_cache.items() if k[:2] == key[:2]]
+        if alt:
+            return max(alt, key=lambda pm: pm.width())
+        return self._thumbs.images.get(idx)
+
+    def _got_side(self, key, res, err):
+        self._side_inflight.discard(key)
+        if key[0] != self.render_token or not self.doc:
+            return
+        if err is not None or res is None:
+            self._side_failed.add(key)
+            return
+        pm = fast_render.to_pixmap(res)
+        self._side[key] = pm
+        self._side_bytes += pm.width() * pm.height() * 4
+        while self._side_bytes > SIDE_CACHE_BYTES and len(self._side) > 1:
+            _, old = self._side.popitem(last=False)
+            self._side_bytes -= old.width() * old.height() * 4
+        for c in (self.canvas, self.split_canvas):
+            r = c.rects.get(key[1])
+            if r is not None and c.isVisible():
+                c.update(r)
 
     def _set_scroll_bottom(self):
         bar = self.scroll.verticalScrollBar()
@@ -2492,8 +3121,22 @@ class DocumentView(QWidget):
 
     def on_wheel_step(self, d):
         """Lăn chuột ra khỏi đầu/cuối trang: chuyển trang. Lùi trang thì xem từ đáy trang trước."""
-        if self.doc:
-            self.go_to(self.page_idx + d, bottom=(d < 0))
+        if not self.doc:
+            return
+        if self.canvas.mode == "facing":   # hai trang: lật cả cặp trang
+            all_rows = self.facing_rows()
+            k = next((n for n, r in enumerate(all_rows) if self.page_idx in r), 0) + d
+            if 0 <= k < len(all_rows):
+                self.go_to(all_rows[k][0], bottom=(d < 0))
+            return
+        self.go_to(self.page_idx + d, bottom=(d < 0))
+
+    def facing_rows(self):
+        """Các cặp trang (có tính trang bìa riêng) của chế độ hai trang."""
+        n = self.doc.page_count
+        start = 1 if self.canvas.cover else 0
+        return ([[0]] if self.canvas.cover and n else []) + \
+            [list(range(i, min(i + 2, n))) for i in range(start, n, 2)]
 
     def on_thumb_clicked(self, row):
         if not self._refreshing and row >= 0:
@@ -2507,16 +3150,19 @@ class DocumentView(QWidget):
         if anchor is None:
             anchor = QPoint(vp.width() // 2, vp.height() // 2)
         old = self.zoom / 100
-        pos = self.view.pos()
+        pos = self.view.mapTo(vp, QPoint(0, 0))
         px, py = (anchor.x() - pos.x()) / old, (anchor.y() - pos.y()) / old  # điểm PDF dưới con trỏ
+        self._tracking_off = True
         self.zoom = z
         self.render_page()
         new = z / 100
         h, v = self.scroll.horizontalScrollBar(), self.scroll.verticalScrollBar()
 
         def restore():
-            h.setValue(round(px * new - anchor.x()))
-            v.setValue(round(py * new - anchor.y()))
+            off = self.view.pos()   # vị trí trang đang sửa trong vùng vẽ
+            h.setValue(round(off.x() + px * new - anchor.x()))
+            v.setValue(round(off.y() + py * new - anchor.y()))
+            self._tracking_off = False
         restore()
         QTimer.singleShot(0, restore)  # lặp lại sau khi khung cuộn cập nhật kích thước
         sel = self.view.sel
@@ -2610,6 +3256,56 @@ class DocumentView(QWidget):
         self.main.statusBar().showMessage(msg)
         if dlg.cb_open.isChecked():
             self.main.open_path(path)
+
+    def replace_doc(self, data, page=0):
+        """Thay toàn bộ nội dung bằng PDF mới (ví dụ sau khi nối file). Một bước hoàn tác."""
+        self.snapshot()
+        self.doc.close()
+        self.doc = fitz.open(stream=data, filetype="pdf")
+        self.page_idx = max(0, min(page, self.doc.page_count - 1))
+        self.changed()
+        self.go_to(self.page_idx)
+
+    def split_pdf(self):
+        """Tách file đang mở thành nhiều file nhỏ (file đang mở giữ nguyên)."""
+        if self.doc.page_count < 2:
+            QMessageBox.information(self, APP_NAME, "File chỉ có 1 trang, không tách được.")
+            return
+        base = os.path.splitext(self.name())[0]
+        src_folder = os.path.dirname(self.path) if self.path else os.path.expanduser("~")
+        dlg = SplitPdfDialog(self, self.doc.page_count, base, os.path.join(src_folder, f"{base} - tách"))
+        if not dlg.exec():
+            return
+        ranges = dlg.ranges()
+        folder = dlg.folder.text().strip()
+        encryption = self.encryption if len(self.encryption.get("user_pw", "")) <= pdf_ops.MAX_PASSWORD else {}
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        made = []
+        try:
+            os.makedirs(folder, exist_ok=True)
+            src = fitz.open(stream=self.doc.tobytes(), filetype="pdf")
+            try:
+                for k, (a, b) in enumerate(ranges):
+                    self.main.statusBar().showMessage(f"Đang tách file {k + 1}/{len(ranges)}…")
+                    QApplication.processEvents()
+                    part = fitz.open()
+                    part.insert_pdf(src, from_page=a, to_page=b)
+                    data = part.tobytes(garbage=3, deflate=True, **encryption)
+                    part.close()
+                    path = unique_path(folder, dlg.file_name(k, a, b, len(ranges)))
+                    with open(path, "wb") as f:
+                        f.write(data)
+                    made.append(path)
+            finally:
+                src.close()
+        except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, APP_NAME, f"Tách được {len(made)} file thì gặp lỗi:\n{e}")
+            return
+        QApplication.restoreOverrideCursor()
+        self.main.statusBar().showMessage(f"Đã tách thành {len(made)} file trong thư mục {folder}")
+        if dlg.cb_open.isChecked() and os.name == "nt":
+            os.startfile(folder)
 
     def insert_pdf(self):
         path, _ = QFileDialog.getOpenFileName(self, "Chọn PDF để chèn", "", "PDF (*.pdf)")
@@ -2711,8 +3407,50 @@ class DocumentView(QWidget):
                 text, ok = QInputDialog.getMultiLineText(self, "Ghi chú", "Nội dung ghi chú:")
                 if ok and text.strip():
                     self.run_on_pages(lambda pg: _comment_on(pg, rect, text))
+        elif mode in markup.MARKUP_MODES:
+            if big:
+                self.add_markup(mode, rect)
+        elif mode in markup.SHAPE_MODES:
+            if (length > 4) if mode == "arrow" else (rect.width > 3 and rect.height > 3):
+                self.snapshot()
+                markup.shape_on(self.doc[self.page_idx], mode, p1, p2, self.main.tool_color(mode))
+                self.changed()
+                self.main.statusBar().showMessage("Đã vẽ. Ctrl+Z để hoàn tác. Esc để tắt công cụ.")
+        elif mode in markup.PLACE_MODES:
+            self.place_item(rect if rect.width > 8 and rect.height > 8 else None, p1)
 
-    # ================= chèn chữ (xem trước, kéo dịch, áp dụng nhiều trang) =================
+    # ================= đánh dấu chữ / đặt con dấu, ảnh, chữ ký =================
+    def add_markup(self, kind, rect):
+        page = self.doc[self.page_idx]
+        quads = markup.text_quads(page, rect)
+        if not quads:
+            self.main.statusBar().showMessage(
+                "Vùng vừa quét không có chữ (trang scan là ảnh nên không tô được). Kéo lại qua chữ.")
+            return
+        self.snapshot()
+        markup.markup_on(self.doc[self.page_idx], quads, kind, self.main.tool_color(kind))
+        self.changed()
+        self.main.statusBar().showMessage(f"Đã đánh dấu {len(quads)} dòng. Ctrl+Z để hoàn tác.")
+
+    def place_item(self, rect, pt):
+        """Đặt con dấu / ảnh / chữ ký đang chọn: vào khung vừa kéo, hoặc cỡ mặc định quanh điểm nhấp."""
+        item = self.main.place_item
+        if item is None:
+            return
+        if rect is None:
+            w, h = item["w"], item["h"]
+            rect = fitz.Rect(pt.x - w / 2, pt.y - h / 2, pt.x + w / 2, pt.y + h / 2)
+        self.snapshot()
+        try:
+            markup.place_on(self.doc[self.page_idx], rect, item)
+        except Exception as e:  # noqa: BLE001
+            self.undo_stack.pop()
+            QMessageBox.critical(self, APP_NAME, f"Không chèn được:\n{e}")
+            return
+        self.changed()
+        self.main.statusBar().showMessage(
+            "Đã chèn. Nhấp tiếp để chèn thêm, Ctrl+Z để hoàn tác, Esc để tắt công cụ.")
+
     def text_source_at(self, pt):
         """Chữ dùng làm mẫu cho vị trí pt: chữ vừa xóa nếu pt nằm ở chỗ đó, nếu không thì chữ gần nhất.
         Trả về (thông tin, có phải chữ vừa xóa không)."""
@@ -2821,7 +3559,8 @@ class DocumentView(QWidget):
         self._apply_find_hits()
         if focus is not None and self.view.focus_hl is not None:
             r = self.view.focus_hl
-            QTimer.singleShot(0, lambda: self.scroll.ensureVisible(r.center().x(), r.center().y(),
+            o = self.view.pos()
+            QTimer.singleShot(0, lambda: self.scroll.ensureVisible(o.x() + r.center().x(), o.y() + r.center().y(),
                                                                     max(150, r.width()), 150))
 
     def _apply_find_hits(self):
@@ -2975,6 +3714,11 @@ class MainWindow(QMainWindow):
         self.last_scope = ("cur", "")  # phạm vi trang chọn lần trước
         self.insert_after = False
         self.find_dlg = None
+        self.tool_colors = dict(markup.DEFAULT_COLORS)  # màu riêng của từng công cụ đánh dấu / vẽ hình
+        self.color_tool = "hl"       # công cụ mà nút Màu đang chỉnh
+        self.place_item = None       # con dấu / ảnh / chữ ký đang chờ đặt lên trang
+        self.view_layout = "single"   # bố cục trang: single, continuous, facing, cont_facing
+        self.cover_page = False       # hai trang: trang bìa đứng riêng
 
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True)
@@ -2998,7 +3742,11 @@ class MainWindow(QMainWindow):
         self.build_toolbar()
         # Nối sau khi thanh công cụ đã tạo xong, để không gọi sync khi còn thiếu ô
         self.tabs.currentChanged.connect(self.on_tab_changed)
-        self.setStyleSheet(STYLE)
+        self.theme = theme.Theme()
+        self.apply_theme()
+        # Windows đổi sáng / tối khi đang mở phần mềm: đổi theo (nếu chọn "Theo Windows")
+        QApplication.styleHints().colorSchemeChanged.connect(
+            lambda *_: self.apply_theme() if self.theme.mode == "auto" else None)
         self.statusBar().showMessage("Mở PDF (Ctrl+O). Có thể mở nhiều file cùng lúc bằng các tab.")
         self.sync_toolbar()
 
@@ -3078,8 +3826,10 @@ class MainWindow(QMainWindow):
                                       "Delete", "Xóa nội dung trong vùng đã chọn")
         self.mode_acts = {"copy": self.act_select, "erase": self.act_erase, "tsel": self.act_tsel,
                           "text": self.act_text, "line": self.act_line, "comment": self.act_comment}
+        self.build_markup_actions()
+        self.build_layout_actions()
         for m, a in self.mode_acts.items():
-            a.toggled.connect(lambda checked, m=m: self.set_mode(m if checked else None))
+            a.toggled.connect(lambda checked, m=m: self.on_mode_toggled(m, checked))
         self.act_copy = self._act("Sao chép vùng", lambda: self.on_cur("copy_region", False),
                                   "Ctrl+C", "Sao chép vùng đã chọn")
         self.act_cut = self._act("Cắt vùng", lambda: self.on_cur("copy_region", True), "Ctrl+X",
@@ -3093,6 +3843,8 @@ class MainWindow(QMainWindow):
                                     "Xóa một hoặc nhiều trang bất kỳ")
         self.act_extract = self._act("Trích trang…", lambda: self.on_cur("extract_pages"), "Ctrl+Shift+E",
                                      "Sao chép hoặc cắt các trang bất kỳ, lưu thành file PDF mới")
+        self.act_split_pdf = self._act("Tách PDF…", lambda: self.on_cur("split_pdf"), "Ctrl+Shift+T",
+                                       "Tách file thành nhiều file nhỏ: mỗi N trang, từng trang, hoặc tại trang chỉ định")
         self.act_rotate = self._act("Xoay trang", lambda: self.on_cur("rotate_page"), "Ctrl+R",
                                     "Xoay trang 90°")
         self.act_up = self._act("Đưa trang lên", lambda: self.on_cur("move_page", -1), "Ctrl+Up",
@@ -3124,29 +3876,76 @@ class MainWindow(QMainWindow):
                           self.act_erase, self.act_tsel, self.act_do_erase, None,
                           self.act_text, self.act_line, self.act_comment, None,
                           self.act_find, self.act_replace, None, self.act_cancel])
-        add_menu("&Trang", [self.act_insert, self.act_delete, self.act_extract, self.act_rotate, None,
+        add_menu("&Ghi chú", [self.act_hl, self.act_ul, self.act_so, None,
+                              self.act_rect, self.act_oval, self.act_arrow, self.act_cloud, self.act_color, None,
+                              self.act_image])
+        add_menu("&Trang", [self.act_insert, self.act_delete, self.act_extract, self.act_split_pdf, self.act_rotate, None,
                             self.act_up, self.act_down, None, self.act_prev, self.act_next])
-        add_menu("&Xem", [self.act_zoom_in, self.act_zoom_out, None, self.act_next_tab,
-                          self.act_fullscreen])
+        add_menu("&Xem", [self.act_zoom_in, self.act_zoom_out, None,
+                          self.act_lay_single, self.act_lay_cont, self.act_lay_facing, self.act_lay_cfacing,
+                          self.act_cover, None, self.act_split_h, self.act_split_v, self.act_split_off, None,
+                          self.act_next_tab, self.act_fullscreen])
+        view_menu = next(a.menu() for a in self.menuBar().actions() if a.text() == "&Xem")
+        view_menu.addSeparator()
+        self.theme_menu = view_menu.addMenu("Giao diện")
+        self.theme_menu.setIcon(markup.tool_icon("theme"))
+        self.theme_menu.aboutToShow.connect(self.fill_theme_menu)
         add_menu("&Trợ giúp", [self.act_about])
 
     def build_toolbar(self):
+        icons = {self.act_open: "open", self.act_save: "save", self.act_save_as: "save_as",
+                 self.act_export: "export", self.act_merge: "merge", self.act_undo: "undo",
+                 self.act_select: "select", self.act_copy: "copy", self.act_cut: "cut", self.act_paste: "paste",
+                 self.act_tsel: "tsel", self.act_text: "text", self.act_replace: "replace",
+                 self.act_insert: "insert_pdf", self.act_delete: "delete_page", self.act_extract: "extract",
+                 self.act_split_pdf: "tach_pdf", self.act_rotate: "rotate", self.act_up: "page_up",
+                 self.act_down: "page_down"}
+        for a, key in icons.items():
+            a.setIcon(markup.tool_icon(key))   # icon hiện cả trên thanh công cụ và trong menu
         tb = QToolBar("Công cụ")
         tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        tb.setIconSize(QSize(28, 28))
+        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.addToolBar(tb)
         layout = [
             self.act_open, self.act_save, self.act_save_as, self.act_export, self.act_merge, None,
             self.act_undo, None,
             self.act_select, self.act_copy, self.act_cut, self.act_paste, None,
             self.act_tsel, self.act_text, self.act_replace, None,
-            self.act_insert, self.act_delete, self.act_extract, self.act_rotate, self.act_up, self.act_down,
+            self.act_insert, self.act_delete, self.act_extract, self.act_split_pdf, self.act_rotate,
+            self.act_up, self.act_down,
         ]
         for it in layout:
             if it is None:
                 tb.addSeparator()
             else:
                 tb.addAction(it)
+
+        # Hàng thứ hai: công cụ ghi chú, đóng dấu, có biểu tượng
+        self.addToolBarBreak()
+        tb2 = QToolBar("Ghi chú và đóng dấu")
+        tb2.setMovable(False)
+        tb2.setIconSize(QSize(28, 28))
+        tb2.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.addToolBar(tb2)
+        for it in [self.act_hl, self.act_ul, self.act_so, None,
+                   self.act_rect, self.act_oval, self.act_arrow, self.act_cloud, self.act_color, None,
+                   self.act_image]:
+            if it is None:
+                tb2.addSeparator()
+            else:
+                tb2.addAction(it)
+        tb2.addSeparator()
+        tb2.addWidget(self.build_layout_box())
+        tb2.addSeparator()
+        look = QToolButton()
+        look.setText("Giao diện")
+        look.setIcon(markup.tool_icon("theme"))
+        look.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        look.setToolTip("Đổi màu hiệu ứng, màu nền thanh công cụ, chế độ sáng / tối")
+        look.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        look.setMenu(self.theme_menu)
+        tb2.addWidget(look)
 
         self.build_navbar()
 
@@ -3268,6 +4067,8 @@ class MainWindow(QMainWindow):
         v = self.cur()
         if v:
             v.view.mode = self.mode
+        self.update_color_icon()
+        self.sync_layout_actions()
         self.sync_toolbar()
 
     def on_view_state(self, view):
@@ -3282,8 +4083,261 @@ class MainWindow(QMainWindow):
         if n > 1:
             self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % n)
 
+    # ================= ghi chú, hình vẽ, con dấu, ảnh, chữ ký, dấu chìm, số trang =================
+    def build_markup_actions(self):
+        def mode(key, text, tip, shortcut=None):
+            a = self._mode_act(text, tip + (f" ({shortcut})" if shortcut else ""), shortcut)
+            a.setIcon(markup.tool_icon(key))
+            self.mode_acts[key] = a
+            return a
+
+        self.act_hl = mode("hl", "Tô sáng", "Kéo chuột quét qua chữ để tô màu dạ quang", "Alt+1")
+        self.act_ul = mode("ul", "Gạch chân", "Kéo chuột quét qua chữ để gạch chân", "Alt+2")
+        self.act_so = mode("so", "Gạch ngang", "Kéo chuột quét qua chữ để gạch bỏ", "Alt+3")
+        self.act_rect = mode("rect", "Khung", "Vẽ khung chữ nhật", "Alt+4")
+        self.act_oval = mode("oval", "Elip", "Vẽ hình elip / vòng tròn", "Alt+5")
+        self.act_arrow = mode("arrow", "Mũi tên", "Vẽ mũi tên chỉ vào chỗ cần chú ý", "Alt+6")
+        self.act_cloud = mode("cloud", "Đám mây", "Khoanh đám mây đánh dấu chỗ cần sửa (kiểu bản vẽ)", "Alt+7")
+        self.act_image = mode("image", "Ảnh", "Chèn ảnh (PNG, JPG) vào trang")
+        self.act_color = self._act("Màu", self.choose_tool_color, None,
+                                   "Đổi màu của công cụ tô / vẽ đang chọn")
+        self.update_color_icon()
+
+    # ================= giao diện: màu, sáng / tối =================
+    def apply_theme(self):
+        t = self.theme
+        t.apply_scheme()
+        dark = t.is_dark()
+        markup.DARK = dark
+        QApplication.instance().setStyleSheet(theme.build_css(t))
+        self.start_page.apply_theme(dark, t.accent)
+        for tb in self.findChildren(QToolBar):
+            tb.update()
+        self.update_color_icon()
+
+    def fill_theme_menu(self):
+        """Tạo lại menu Giao diện mỗi lần mở, đánh dấu lựa chọn hiện tại."""
+        m = self.theme_menu
+        m.clear()
+        t = self.theme
+        m.addSection("Chế độ")
+        for key, name in theme.MODES:
+            a = m.addAction(name, lambda k=key: self.set_theme(mode=k))
+            a.setCheckable(True)
+            a.setChecked(t.mode == key)
+        m.addSection("Màu hiệu ứng nút")
+        for key, name, color in theme.PRESETS:
+            pm = QPixmap(16, 16)
+            pm.fill(QColor(color))
+            a = m.addAction(QIcon(pm), name, lambda c=color: self.set_theme(accent=c))
+            a.setCheckable(True)
+            a.setChecked(QColor(t.accent) == QColor(color))
+        m.addAction("Tự chọn màu hiệu ứng…", self.pick_accent)
+        m.addSection("Nền thanh công cụ")
+        a = m.addAction("Mặc định", lambda: self.set_theme(toolbar=""))
+        a.setCheckable(True)
+        a.setChecked(not t.toolbar)
+        m.addAction("Chọn màu nền…", self.pick_toolbar_bg)
+        m.addSeparator()
+        m.addAction("Khôi phục giao diện mặc định", self.reset_theme)
+
+    def set_theme(self, mode=None, accent=None, toolbar=None):
+        t = self.theme
+        if mode is not None:
+            t.mode = mode
+        if accent is not None:
+            t.accent = accent
+        if toolbar is not None:
+            t.toolbar = toolbar
+        t.save()
+        self.apply_theme()
+
+    def pick_accent(self):
+        c = QColorDialog.getColor(QColor(self.theme.accent), self, "Màu hiệu ứng nút")
+        if c.isValid():
+            self.set_theme(accent=c.name())
+
+    def pick_toolbar_bg(self):
+        c = QColorDialog.getColor(QColor(self.theme.toolbar or "#ffffff"), self, "Màu nền thanh công cụ")
+        if c.isValid():
+            self.set_theme(toolbar=c.name())
+
+    def reset_theme(self):
+        self.theme.reset()
+        self.theme.save()
+        self.apply_theme()
+
+    # ================= bố cục trang / chia đôi màn hình =================
+    def build_layout_actions(self):
+        def act(key, text, tip, slot, shortcut=None, checkable=True):
+            a = self._act(text, slot, shortcut, tip)
+            a.setCheckable(checkable)
+            a.setIcon(markup.tool_icon(key))
+            a.setToolTip(f"{text}: {tip}" + (f" ({shortcut})" if shortcut else ""))
+            return a
+
+        self.act_lay_single = act("lay_single", "Một trang", "xem từng trang, lăn chuột hết trang thì sang trang",
+                                  lambda: self.set_layout("single"), "Ctrl+1")
+        self.act_lay_cont = act("lay_cont", "Cuộn liên tục", "các trang nối tiếp nhau, cuộn liền mạch",
+                                lambda: self.set_layout("continuous"), "Ctrl+2")
+        self.act_lay_facing = act("lay_facing", "Hai trang", "hai trang cạnh nhau như cuốn sách",
+                                  lambda: self.set_layout("facing"), "Ctrl+3")
+        self.act_lay_cfacing = act("lay_cfacing", "Hai trang liên tục", "hai trang cạnh nhau, cuộn liền mạch",
+                                   lambda: self.set_layout("cont_facing"), "Ctrl+4")
+        grp = QActionGroup(self)
+        for a in (self.act_lay_single, self.act_lay_cont, self.act_lay_facing, self.act_lay_cfacing):
+            grp.addAction(a)
+        self.act_lay_single.setChecked(True)
+        self.act_cover = act("lay_cover", "Trang bìa riêng", "ở chế độ hai trang, trang đầu (bìa) đứng riêng",
+                             self.toggle_cover)
+        self.act_split_h = act("split_h", "Chia ngang", "chia đôi màn hình trên / dưới để xem hai chỗ cùng lúc",
+                               lambda: self.set_split(Qt.Vertical))
+        self.act_split_v = act("split_v", "Chia dọc", "chia đôi màn hình trái / phải để xem hai chỗ cùng lúc",
+                               lambda: self.set_split(Qt.Horizontal))
+        self.act_split_off = self._act("Bỏ chia màn hình", lambda: self.set_split(None), None,
+                                       "Trở về một khung xem")
+
+    def build_layout_box(self):
+        """Nhóm nút bố cục trang (2 hàng × 3 nút), nút cuối là menu chia đôi màn hình."""
+        box = QWidget()
+        g = QGridLayout(box)
+        g.setContentsMargins(4, 0, 4, 0)
+        g.setSpacing(1)
+
+        def btn(a):
+            b = QToolButton()
+            b.setDefaultAction(a)
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            b.setIconSize(QSize(20, 20))
+            b.setAutoRaise(True)
+            return b
+
+        g.addWidget(btn(self.act_lay_single), 0, 0)
+        g.addWidget(btn(self.act_lay_cont), 0, 1)
+        g.addWidget(btn(self.act_lay_facing), 0, 2)
+        g.addWidget(btn(self.act_lay_cfacing), 1, 0)
+        g.addWidget(btn(self.act_cover), 1, 1)
+        split = QToolButton()
+        split.setIcon(markup.tool_icon("split_h"))
+        split.setIconSize(QSize(20, 20))
+        split.setAutoRaise(True)
+        split.setToolTip("Chia đôi màn hình: xem hai chỗ của cùng một file cùng lúc")
+        split.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(split)
+        menu.addActions([self.act_split_h, self.act_split_v, self.act_split_off])
+        split.setMenu(menu)
+        self.split_btn = split
+        g.addWidget(split, 1, 2)
+        return box
+
+    def set_layout(self, mode):
+        self.view_layout = mode
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, DocumentView):
+                w.set_layout(mode, self.cover_page)
+        names = {"single": "Một trang", "continuous": "Cuộn liên tục", "facing": "Hai trang",
+                 "cont_facing": "Hai trang liên tục"}
+        self.statusBar().showMessage(f"Bố cục: {names[mode]}.", 3000)
+        self.sync_layout_actions()
+
+    def toggle_cover(self):
+        self.cover_page = self.act_cover.isChecked()
+        if self.view_layout not in FACING:
+            self.set_layout("facing")   # trang bìa chỉ có nghĩa khi xem hai trang
+        else:
+            self.set_layout(self.view_layout)
+
+    def set_split(self, orient):
+        v = self.cur()
+        if v is None:
+            self.statusBar().showMessage("Hãy mở một file PDF trước (Ctrl+O).")
+            self.sync_layout_actions()
+            return
+        if orient is not None and v.split_orientation() == orient:
+            orient = None   # bấm lại kiểu đang chia: bỏ chia
+        v.set_split(orient)
+        self.sync_layout_actions()
+        if orient is not None:
+            self.statusBar().showMessage(
+                "Đã chia đôi màn hình. Khung thứ hai: kéo để di chuyển, Ctrl + lăn chuột để phóng to, "
+                "nhấp đúp vào trang để mở trang đó ở khung chính.")
+
+    def sync_layout_actions(self):
+        acts = {"single": self.act_lay_single, "continuous": self.act_lay_cont,
+                "facing": self.act_lay_facing, "cont_facing": self.act_lay_cfacing}
+        acts[self.view_layout].setChecked(True)
+        self.act_cover.setChecked(self.cover_page)
+        v = self.cur()
+        o = v.split_orientation() if v else None
+        self.act_split_h.setChecked(o == Qt.Vertical)
+        self.act_split_v.setChecked(o == Qt.Horizontal)
+        self.split_btn.setIcon(markup.tool_icon("split_v" if o == Qt.Horizontal else "split_h"))
+
+    def on_cur_check(self, fn):
+        if self.cur() is None:
+            self.statusBar().showMessage("Hãy mở một file PDF trước (Ctrl+O).")
+            return
+        fn()
+
+    def tool_color(self, mode):
+        return self.tool_colors.get(mode, (0.85, 0.1, 0.1))
+
+    def update_color_icon(self):
+        names = {"hl": "tô sáng", "ul": "gạch chân", "so": "gạch ngang", "rect": "khung", "oval": "elip",
+                 "arrow": "mũi tên", "cloud": "đám mây"}
+        self.act_color.setIcon(markup.tool_icon("color", self.tool_color(self.color_tool)))
+        self.act_color.setToolTip(f"Màu của công cụ {names[self.color_tool]} (bấm để đổi)")
+        v = self.cur()
+        if v:
+            v.view.pen_color = QColor.fromRgbF(*self.tool_color(self.mode if self.mode in self.tool_colors
+                                                                 else self.color_tool))
+
+    def choose_tool_color(self):
+        key = self.color_tool
+        q = QColorDialog.getColor(QColor.fromRgbF(*self.tool_color(key)), self, "Chọn màu")
+        if q.isValid():
+            self.tool_colors[key] = (q.redF(), q.greenF(), q.blueF())
+            self.update_color_icon()
+
+    def on_mode_toggled(self, mode, checked):
+        if not checked:
+            if self.mode == mode:
+                self.set_mode(None)
+            return
+        if mode in markup.PLACE_MODES:
+            if self.cur() is None:
+                self.statusBar().showMessage("Hãy mở một file PDF trước (Ctrl+O).")
+                self.set_mode(self.mode)
+                return
+            item = self.prepare_place(mode)
+            if item is None:
+                self.set_mode(self.mode)   # hủy: trả nút về trạng thái cũ
+                return
+            self.place_item = item
+        self.set_mode(mode)
+
+    def prepare_place(self, mode):
+        """Chuẩn bị con dấu / ảnh / chữ ký sẽ đặt. None nếu người dùng hủy."""
+        if mode == "image":
+            path, _ = QFileDialog.getOpenFileName(self, "Chọn ảnh", "", "Ảnh (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)")
+            if not path:
+                return None
+            try:
+                data = Path(path).read_bytes()
+                w, h = markup.image_size(data)
+            except Exception as e:  # noqa: BLE001
+                QMessageBox.critical(self, APP_NAME, f"Không đọc được ảnh:\n{e}")
+                return None
+            k = min(1.0, 200 / max(w, h, 1)) if max(w, h) > 200 else 0.75   # cỡ mặc định tối đa 200 pt
+            return {"kind": "image", "data": data, "w": w * k, "h": h * k}
+        return None
+
     def set_mode(self, mode):
         self.mode = mode
+        if mode in markup.COLOR_MODES:
+            self.color_tool = mode
+        self.update_color_icon()
         for m, a in self.mode_acts.items():
             a.blockSignals(True)
             a.setChecked(m == mode)
@@ -3458,7 +4512,12 @@ class MainWindow(QMainWindow):
         BatchExportDialog(self).exec()
 
     def merge_dialog(self):
-        MergePdfDialog(self).exec()
+        dlg = MergePdfDialog(self, current=self.cur())
+        dlg.exec()
+        v = self.cur()
+        if v is not None and dlg.rb_into.isChecked() and dlg.result() == QDialog.DialogCode.Accepted:
+            self.statusBar().showMessage(f"Đã nối vào file đang mở: giờ có {v.doc.page_count} trang. "
+                                         "Ctrl+S để lưu, Ctrl+Z để hoàn tác.")
 
     # ================= in =================
     def print_current(self):
@@ -3577,16 +4636,61 @@ def main():
     icon = logo_icon()
     if icon:
         app.setWindowIcon(icon)
-    if not updater.check_and_update(APP_NAME):
-        sys.exit(0)
-    if not licensing.ensure_licensed(APP_NAME):
+    # Khởi động nhanh: đã đăng nhập thì mở cửa sổ và file ngay, còn kiểm tra quyền sử dụng và
+    # tìm bản cập nhật (cần mạng, có thể mất vài giây) chạy song song ở nền.
+    deferred = licensing.can_defer()
+    if not deferred and not licensing.ensure_licensed(APP_NAME):
         sys.exit(0)
     win = MainWindow()
     win.show()
     win._instance_server = start_instance_server(win)
     for path in files_from_args(sys.argv[1:]):
         win.open_path(path)
+    checks = StartupChecks(win, deferred)
+    win._startup_checks = checks
+    QTimer.singleShot(0, checks.start)
     sys.exit(app.exec())
+
+
+class StartupChecks(QObject):
+    """Kiểm tra quyền sử dụng và bản cập nhật ở luồng nền, rồi xử lý kết quả ở luồng giao diện."""
+    finished = Signal(object, object)
+
+    def __init__(self, win, check_license):
+        super().__init__(win)
+        self.win, self.check_license = win, check_license
+        self.finished.connect(self.on_finished)
+
+    def start(self):
+        def work():
+            verdict = "ok"
+            info = None
+            try:
+                if self.check_license:
+                    verdict = licensing.background_check()
+            except Exception:  # noqa: BLE001
+                verdict = "ok"     # lỗi bất ngờ: không chặn người dùng, lần sau kiểm tra lại
+            try:
+                if getattr(sys, "frozen", False):
+                    info = updater.find_update()
+            except Exception:  # noqa: BLE001
+                info = None
+            self.finished.emit(verdict, info)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_finished(self, verdict, info):
+        if self.check_license and not licensing.handle_verdict(APP_NAME, verdict):
+            self.quit_app()
+            return
+        if info and not updater.check_and_update(APP_NAME, info, checked=True):
+            self.quit_app()
+
+    def quit_app(self):
+        """Thoát (bị chặn / đang cập nhật): vẫn hỏi lưu các file đã sửa."""
+        self.win.close()
+        if self.win.isVisible():     # người dùng bấm Hủy khi được hỏi lưu: thoát hẳn sau khi lưu xong
+            return
+        QApplication.instance().quit()
 
 
 if __name__ == "__main__":

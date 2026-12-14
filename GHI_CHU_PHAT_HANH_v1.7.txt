@@ -1,0 +1,9 @@
+Chao Editor 1.7
+
+- Mở nhanh hơn nhiều: bấm đúp file PDF là cửa sổ hiện ra gần như ngay lập tức. Kiểm tra bản cập nhật và quyền sử dụng chạy ở nền.
+- Hàng công cụ thứ hai: Tô sáng, Gạch chân, Gạch ngang chữ; vẽ Khung, Elip, Mũi tên, Đám mây; nút Màu; chèn Ảnh.
+- Bố cục trang: Một trang, Cuộn liên tục, Hai trang, Hai trang liên tục, Trang bìa riêng; Chia đôi màn hình (ngang / dọc).
+- Tách PDF (Ctrl+Shift+T): mỗi N trang, mỗi trang một file, hoặc tách tại trang chỉ định.
+- Nối PDF: nối thành file mới hoặc nối vào file đang mở, sắp xếp thứ tự tùy ý.
+- Icon màu cho tất cả các nút, hiệu ứng khi rê chuột và bấm, icon sắc nét ở mọi độ phân giải.
+- Giao diện: chế độ Sáng / Tối / Theo Windows, chọn màu hiệu ứng nút và màu nền thanh công cụ.

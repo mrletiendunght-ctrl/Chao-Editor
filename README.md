@@ -170,6 +170,8 @@ File chạy là `dist\Chao Editor.exe`. Nếu bật quản lý người dùng, �
 - `licensing.py`, `license_config.py`, `server/Code.gs`: đăng nhập và chặn người dùng qua Google Sheet (xem `HUONG_DAN_QUAN_LY_NGUOI_DUNG.md`).
 - `updater.py`, `version.py`, `installer.iss`, `build_release.ps1`: đóng gói và tự cập nhật (xem `HUONG_DAN_PHAT_HANH.md`).
 - `pdf_ops.py`: nối PDF, tạo bộ nhớ tạm cho sao chép vùng.
+- `markup.py`: tô sáng, gạch chữ, hình vẽ, chèn ảnh và biểu tượng thanh công cụ (ghi chú, bố cục trang).
+- `theme.py`: giao diện sáng / tối (theo Windows), màu hiệu ứng nút và màu nền thanh công cụ.
 - `converter.py`: chuyển Word, Excel, CSV, PowerPoint sang PDF (Office COM hoặc LibreOffice).
 - `run.bat`, `PDF Editor.vbs`: khởi động ứng dụng.
 - `requirements.txt`: thư viện cần cài.

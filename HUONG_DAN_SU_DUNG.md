@@ -98,6 +98,16 @@ Thanh ảnh trang bên trái luôn hiện đúng thứ tự trang của file đa
 3. Chọn **Sao chép trang** (file đang mở giữ nguyên) hoặc **Cắt trang** (các trang được bỏ khỏi file đang mở, nhưng file trên đĩa chỉ thay đổi khi bạn bấm Lưu; Ctrl+Z để lấy lại).
 4. Bấm **Lưu thành file mới…** và đặt tên file. Không được lưu đè lên file đang mở.
 
+### Tách file thành nhiều file nhỏ
+
+Menu **Trang → Tách PDF…** (Ctrl+Shift+T) hoặc nút **Tách PDF…** trên thanh công cụ. Chọn một cách tách:
+
+- **Mỗi N trang một file**: ví dụ file 100 trang, mỗi 10 trang → 10 file.
+- **Mỗi trang một file**: file 100 trang → 100 file.
+- **Tách tại trang**: ví dụ gõ `50` → 2 file (trang 1-49 và 50-100); gõ `20, 50, 80` → 4 file.
+
+Các file mới được lưu vào thư mục chọn ở hộp thoại (mặc định là thư mục "<tên file> - tách" cạnh file gốc), tên có kèm số thứ tự và khoảng trang. File đang mở giữ nguyên, không bị thay đổi.
+
 ### Chèn trang từ file khác
 
 1. Nhấn **Ctrl+I**, chọn file PDF.
@@ -147,14 +157,45 @@ Vùng được dán **đúng vị trí cũ** trên trang. Khi cắt, các trang 
 
 > **Bảo mật khi dán vùng:** file đích chứa **cả trang nguồn**, phần ngoài vùng tuy không hiện nhưng vẫn lấy ra được. Đừng dùng cách này nếu trang nguồn có thông tin cần giữ kín.
 
+### Ghi chú, hình vẽ, chèn ảnh (hàng công cụ thứ hai, hoặc menu Ghi chú)
+
+- **Tô sáng / Gạch chân / Gạch ngang** (Alt+1, Alt+2, Alt+3): bật công cụ rồi kéo chuột quét qua chữ. Trang scan (ảnh) không tô được.
+- **Khung, Elip, Mũi tên, Đám mây** (Alt+4 đến Alt+7): kéo chuột trên trang để vẽ. Mũi tên kéo từ đuôi tới đầu.
+- **Màu**: đổi màu của công cụ tô / vẽ đang chọn (mỗi công cụ nhớ màu riêng).
+- **Ảnh**: chọn ảnh PNG/JPG rồi nhấp (hoặc kéo khung) để đặt ảnh.
+
+### Bố cục trang và chia đôi màn hình (nhóm nút nhỏ cuối hàng công cụ thứ hai, hoặc menu Xem)
+
+- **Một trang** (Ctrl+1): xem từng trang, lăn chuột hết trang thì sang trang.
+- **Cuộn liên tục** (Ctrl+2): các trang nối tiếp nhau. Trang ở giữa màn hình là trang đang sửa; nhấp vào trang khác để chọn trang đó.
+- **Hai trang** (Ctrl+3) và **Hai trang liên tục** (Ctrl+4): hai trang cạnh nhau như cuốn sách.
+- **Trang bìa riêng**: ở chế độ hai trang, trang đầu đứng riêng bên phải.
+- **Chia đôi màn hình** (nút có mũi tên nhỏ): chia ngang (trên / dưới) hoặc chia dọc (trái / phải) để xem hai chỗ của cùng file cùng lúc. Khung thứ hai kéo để di chuyển, Ctrl + lăn chuột để phóng to, nhấp đúp vào trang để mở trang đó ở khung chính. Bấm lại kiểu đang chia hoặc chọn **Bỏ chia màn hình** để trở về một khung.
+
+Công cụ vẫn bật sau mỗi lần dùng để làm tiếp; nhấn **Esc** để tắt. Mọi thao tác hoàn tác được bằng **Ctrl+Z**. Tô sáng, gạch, khung, elip, mũi tên, đám mây là chú thích PDF: mở bằng Foxit / Adobe vẫn chọn, sửa hoặc xóa được.
+
+### Giao diện: màu sắc, sáng / tối
+
+Nút **Giao diện** (bảng màu, cuối hàng công cụ thứ hai) hoặc menu **Xem → Giao diện**:
+
+- **Chế độ**: Theo Windows (tự đổi khi Windows chuyển sáng / tối), Sáng, hoặc Tối.
+- **Màu hiệu ứng nút**: màu khi rê chuột, bấm và nút đang bật. Chọn màu có sẵn hoặc **Tự chọn màu hiệu ứng…**.
+- **Nền thanh công cụ**: Mặc định hoặc **Chọn màu nền…**.
+- **Khôi phục giao diện mặc định** để trở lại như ban đầu.
+
+Lựa chọn được lưu lại cho các lần mở sau. Icon được vẽ dạng nét (vector) đúng độ phân giải màn hình nên luôn sắc nét ở mọi mức Scale của Windows (100%, 125%, 150%, màn 2K/4K).
+
 ## 8. Nối nhiều file PDF
 
 1. Nhấn **Ctrl+M**.
-2. Bấm **Thêm file…**, chọn các file (giữ Ctrl hoặc Shift để chọn nhiều).
-3. Sắp xếp thứ tự bằng kéo thả hoặc nút **Lên / Xuống**.
-4. Đặt tên file, chọn thư mục lưu, bấm **Nối PDF**.
+2. Chọn cách nối:
+   - **Nối các file trong danh sách thành một file mới**, hoặc
+   - **Nối vào file đang mở**: các file khác được ghép vào file đang mở (chưa lưu, Ctrl+S để lưu, Ctrl+Z để hoàn tác).
+3. Bấm **Thêm file…**, chọn các file (giữ Ctrl hoặc Shift để chọn nhiều). File đang mở là dòng có dấu **★** (gồm cả phần đã sửa chưa lưu).
+4. Sắp xếp thứ tự bằng kéo thả, nút **Lên / Xuống** hoặc **Sắp xếp theo tên**. Đặt dòng ★ ở đầu, cuối hay giữa để quyết định chỗ ghép.
+5. Với file mới: đặt tên, chọn thư mục lưu, bấm **Nối PDF** (tick **Mở file vừa nối** để mở luôn).
 
-Cần ít nhất hai file. File có mật khẩu hoặc bị hỏng thì phần mềm báo tên và không nối. File đang mở và đã sửa cần được lưu trước.
+Cần ít nhất hai file (tính cả file đang mở). File có mật khẩu hoặc bị hỏng thì phần mềm báo tên và không nối. Khi nối thành file mới mà không cần file đang mở, chọn dòng ★ rồi bấm **Bỏ file đã chọn**.
 
 ## 9. Chuyển Word, Excel, PowerPoint sang PDF hàng loạt
 

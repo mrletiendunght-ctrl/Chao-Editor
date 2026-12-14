@@ -58,6 +58,33 @@ def clear_recent():
     _store([])
 
 
+# ================= giao diện sáng / tối =================
+DARK = False   # đổi bằng StartPage.apply_theme
+
+
+def _sheet_css(dark, accent):
+    """Kiểu chữ / nền của trang Bắt đầu theo chế độ sáng hoặc tối."""
+    if dark:
+        bg, panel, border, text, sub, hover = "#1b1d21", "#25282d", "#3a3f47", "#e8eaed", "#9aa3ae", "#33373e"
+    else:
+        bg, panel, border, text, sub, hover = "#eceef2", "#ffffff", "#dde1e8", "#1f2733", "#6b7482", "#e3ecfb"
+    return f"""
+QWidget#startpage {{ background:{bg}; }}
+QLabel#sp_title {{ font-size:28px; font-weight:bold; color:{text}; padding-left:8px; }}
+QLabel#sp_hint {{ font-size:13px; color:{sub}; padding-left:8px; }}
+QFrame#recent {{ background:{panel}; border:1px solid {border}; border-radius:10px; }}
+QLabel#sp_head {{ font-size:15px; font-weight:bold; color:#d9531e; padding:2px 6px; }}
+QPushButton#sp_flat {{ text-align:left; border:none; background:transparent; padding:7px 8px; color:{text}; }}
+QPushButton#sp_flat:hover {{ background:{hover}; border-radius:4px; }}
+QPushButton#sp_flat:disabled {{ color:#7d8590; }}
+QListWidget#sp_list {{ background:{panel}; border:none; outline:none; }}
+QListWidget#sp_list::item {{ border-radius:5px; }}
+QListWidget#sp_list::item:hover, QListWidget#sp_list::item:selected {{ background:{hover}; }}
+QLabel#sp_name {{ font-size:13px; color:{text}; background:transparent; }}
+QLabel#sp_folder, QLabel#sp_empty {{ font-size:11px; color:{sub}; background:transparent; padding:0 2px; }}
+"""
+
+
 # ================= thẻ chức năng =================
 class FeatureCard(QAbstractButton):
     """Thẻ lớn bấm được. Rê chuột vào thì thẻ nhấc lên, bóng đậm hơn, hình minh họa xòe ra."""
@@ -123,10 +150,14 @@ class FeatureCard(QAbstractButton):
             p.drawRoundedRect(box.adjusted(-i, -i + 5, i, i + 3), 14 + i, 14 + i)
 
         grad = QLinearGradient(box.topLeft(), box.bottomRight())
-        grad.setColorAt(0, QColor("#ffffff"))
-        grad.setColorAt(1, self.tint)
+        if DARK:
+            grad.setColorAt(0, QColor("#26292f"))
+            grad.setColorAt(1, QColor("#1f2227"))
+        else:
+            grad.setColorAt(0, QColor("#ffffff"))
+            grad.setColorAt(1, self.tint)
         p.setBrush(grad)
-        p.setPen(QPen(self.accent, 1.5) if h > 0.01 else QPen(QColor("#dde1e8"), 1))
+        p.setPen(QPen(self.accent, 1.5) if h > 0.01 else QPen(QColor("#3a3f47" if DARK else "#dde1e8"), 1))
         p.drawRoundedRect(box, 14, 14)
 
         clip = QPainterPath()
@@ -152,10 +183,10 @@ class FeatureCard(QAbstractButton):
             return f
 
         p.setFont(font(24, True))
-        p.setPen(self.accent)
+        p.setPen(self.accent.lighter(150) if DARK else self.accent)
         p.drawText(QRectF(x, y, box.width() - 48, 34), Qt.AlignLeft | Qt.AlignVCenter, self.title)
         p.setFont(font(14))
-        p.setPen(QColor("#555f6d"))
+        p.setPen(QColor("#b5bcc6" if DARK else "#555f6d"))
         p.drawText(QRectF(x, y + 44, text_w, box.height() - 130), Qt.AlignLeft | Qt.TextWordWrap, self.text_)
 
         p.setFont(font(14, True))
@@ -232,9 +263,9 @@ class _RecentRow(QWidget):
         text = QVBoxLayout()
         text.setSpacing(0)
         name = QLabel(os.path.basename(path))
-        name.setStyleSheet("font-size:13px; color:#1f2733;")
+        name.setObjectName("sp_name")
         folder = QLabel(os.path.dirname(path))
-        folder.setStyleSheet("font-size:11px; color:#8a93a1;")
+        folder.setObjectName("sp_folder")
         for label in (name, folder):
             label.setMinimumWidth(0)
             label.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -259,7 +290,7 @@ class StartPage(QWidget):
         self.app_name = app_name
         self.setObjectName("startpage")
         self.setAttribute(Qt.WA_StyledBackground)
-        self.setStyleSheet("QWidget#startpage { background:#eceef2; }")
+        self.setStyleSheet(_sheet_css(False, None))
         root = QHBoxLayout(self)
         root.setContentsMargins(14, 14, 14, 14)
         root.setSpacing(14)
@@ -268,9 +299,9 @@ class StartPage(QWidget):
         right = QVBoxLayout()
         right.setSpacing(6)
         title = QLabel(app_name)
-        title.setStyleSheet("font-size:28px; font-weight:bold; color:#1f2733; padding-left:8px;")
+        title.setObjectName("sp_title")
         hint = QLabel("Chọn một chức năng bên dưới, hoặc kéo thả file vào cửa sổ để mở.")
-        hint.setStyleSheet("font-size:13px; color:#6b7482; padding-left:8px;")
+        hint.setObjectName("sp_hint")
         head = QHBoxLayout()
         head.setContentsMargins(8, 0, 0, 0)
         icon = logo_icon()
@@ -313,26 +344,20 @@ class StartPage(QWidget):
         panel = QFrame()
         panel.setObjectName("recent")
         panel.setFixedWidth(300)
-        panel.setStyleSheet("QFrame#recent { background:#ffffff; border:1px solid #dde1e8; border-radius:10px; }")
+
         v = QVBoxLayout(panel)
         v.setContentsMargins(10, 10, 10, 10)
         head = QLabel("Gần đây")
-        head.setStyleSheet("font-size:15px; font-weight:bold; color:#d9531e; padding:2px 6px;")
+        head.setObjectName("sp_head")
         v.addWidget(head)
-        flat = ("QPushButton { text-align:left; border:none; background:transparent; padding:7px 8px; }"
-                "QPushButton:hover { background:#e3ecfb; border-radius:4px; }"
-                "QPushButton:disabled { color:#b4bac4; }")
         btn_open = QPushButton("📂  Mở file…")
-        btn_open.setStyleSheet(flat)
+        btn_open.setObjectName("sp_flat")
         btn_open.setCursor(Qt.PointingHandCursor)
         btn_open.clicked.connect(lambda *_: open_dialog())
         v.addWidget(btn_open)
 
         self.list = QListWidget()
-        self.list.setStyleSheet(
-            "QListWidget { background:#ffffff; border:none; outline:none; }"
-            "QListWidget::item { border-radius:5px; }"
-            "QListWidget::item:hover, QListWidget::item:selected { background:#eef3fd; }")
+        self.list.setObjectName("sp_list")
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.itemClicked.connect(lambda item: self.open_recent(item.data(Qt.UserRole)))
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -340,14 +365,22 @@ class StartPage(QWidget):
         v.addWidget(self.list, 1)
 
         self.lbl_empty = QLabel("Chưa có file nào.")
-        self.lbl_empty.setStyleSheet("color:#8a93a1; padding:6px 8px;")
+        self.lbl_empty.setObjectName("sp_empty")
         v.addWidget(self.lbl_empty)
         self.btn_clear = QPushButton("🗑  Xóa tất cả")
-        self.btn_clear.setStyleSheet(flat)
+        self.btn_clear.setObjectName("sp_flat")
         self.btn_clear.setCursor(Qt.PointingHandCursor)
         self.btn_clear.clicked.connect(lambda *_: self.clear_all())
         v.addWidget(self.btn_clear)
         return panel
+
+    def apply_theme(self, dark, accent=None):
+        """Đổi trang Bắt đầu sang nền sáng / tối."""
+        global DARK
+        DARK = dark
+        self.setStyleSheet(_sheet_css(dark, accent))
+        for c in self.cards:
+            c.update()
 
     def refresh(self):
         self.list.clear()

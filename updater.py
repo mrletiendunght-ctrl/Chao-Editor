@@ -120,11 +120,13 @@ def run_installer(path):
     subprocess.Popen([path, "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTART"], env=env)
 
 
-def check_and_update(app_name):
-    """Gọi khi mở phần mềm. Trả về False nếu phần mềm phải thoát (đang cập nhật, hoặc từ chối bản bắt buộc)."""
+def check_and_update(app_name, info=None, checked=False):
+    """Gọi khi mở phần mềm. Trả về False nếu phần mềm phải thoát (đang cập nhật, hoặc từ chối bản bắt buộc).
+    checked=True: đã tìm bản mới ở luồng nền, info là kết quả (None = không có bản mới)."""
     if not getattr(sys, "frozen", False):       # chạy từ mã nguồn thì không tự cập nhật
         return True
-    info = find_update()
+    if not checked:
+        info = find_update()
     if not info:
         return True
     notes = info["notes"].strip()

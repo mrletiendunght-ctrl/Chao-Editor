@@ -213,6 +213,37 @@ def check_saved(state):
     return "blocked" if state.get("blocked") else "offline"
 
 
+def can_defer():
+    """True nếu được mở phần mềm ngay rồi kiểm tra quyền ở nền (đã đăng nhập, chưa bị chặn,
+    còn trong hạn dùng không mạng). Lần đầu đăng nhập hoặc đã quá hạn thì vẫn kiểm tra trước."""
+    if not configured():
+        return True
+    state = load_state()
+    return bool(state and "token" in state and offline_allowed(state, time.time()))
+
+
+def background_check():
+    """Chạy ở luồng nền khi mở phần mềm. Trả về 'ok' | 'blocked' | 'login' | 'offline'."""
+    if not configured():
+        return "ok"
+    state = load_state()
+    if not state or "token" not in state:
+        return "login"
+    return check_saved(state)
+
+
+def handle_verdict(app_name, verdict):
+    """Xử lý kết quả kiểm tra nền (ở luồng giao diện). True nếu được dùng tiếp."""
+    if verdict == "ok":
+        return True
+    if verdict == "blocked":
+        state = load_state() or {}
+        QMessageBox.critical(None, app_name, f"Tài khoản {state.get('email', '')} đã bị chặn.\n"
+                             "Hãy liên hệ người quản lý phần mềm.")
+        return False
+    return ensure_licensed(app_name)   # cần đăng nhập lại / quá hạn: dùng lại quy trình cũ
+
+
 def ensure_licensed(app_name):
     """True nếu được mở phần mềm."""
     if not configured():

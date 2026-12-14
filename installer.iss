@@ -27,9 +27,14 @@ ChangesAssociations=yes
 Name: "macdinhpdf"; Description: "Dùng Chao Editor để mở file PDF (mở trang Ứng dụng mặc định của Windows để xác nhận)"
 
 [Files]
-Source: "dist\Chao Editor.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Bản --onedir: cả thư mục chương trình (Chao Editor.exe + _internal)
+Source: "dist\Chao Editor\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+; Cập nhật từ bản cũ: xóa thư mục _internal cũ để không lẫn file của phiên bản trước
+Type: filesandordirs; Name: "{app}\_internal"
 
 [Registry]
 ; Đăng ký Chao Editor là phần mềm mở được file .pdf, cho người dùng hiện tại (HKA = HKCU vì cài không cần admin).
