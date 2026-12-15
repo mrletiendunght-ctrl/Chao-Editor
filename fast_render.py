@@ -19,6 +19,13 @@ from concurrent.futures import ProcessPoolExecutor
 
 import pymupdf as fitz
 
+# Nét mảnh (PDF xuất từ CAD thường có nét 0,05–0,35 pt) nhỏ hơn 1 điểm ảnh màn hình sẽ bị
+# khử răng cưa thành màu xám nhạt. Giống Foxit / Acrobat ("làm đậm nét mảnh"), vẽ mọi nét
+# tối thiểu 1 điểm ảnh để bản vẽ rõ và đậm như khi xem trên CAD. Đặt ở cấp module để áp dụng
+# cả cho giao diện lẫn mọi tiến trình render con (chúng đều import module này).
+MIN_LINE_PX = 1.0
+fitz.TOOLS.set_graphics_min_line_width(MIN_LINE_PX)
+
 # ======================= phần chạy trong tiến trình con =======================
 _DOCS = OrderedDict()    # token -> Document
 _DLISTS = OrderedDict()  # (token, chỉ số trang) -> (DisplayList, Page)
