@@ -11,6 +11,7 @@ Chức năng:
 
 Cài đặt: xem README.md
 """
+import math
 import os
 import re
 import sys
@@ -48,7 +49,22 @@ from print_dialog import PrintDialog
 from startpage import StartPage, add_recent, logo_icon
 
 APP_NAME = "Chao Editor"
-ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800, 1200, 1600]
+ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800, 1200, 1600]  # các mức gợi ý trong ô zoom
+ZOOM_MIN, ZOOM_MAX = ZOOMS[0], ZOOMS[-1]
+ZOOM_STEP = 1          # mỗi lần bấm +/−, Ctrl + lăn chuột: 1%
+ZOOM_SLIDER_MAX = 1000  # thanh trượt theo thang logarit (đều tay ở cả mức nhỏ và lớn)
+
+
+def clamp_zoom(z):
+    return max(ZOOM_MIN, min(ZOOM_MAX, int(round(z))))
+
+
+def zoom_to_slider(z):
+    return round(ZOOM_SLIDER_MAX * math.log(z / ZOOM_MIN) / math.log(ZOOM_MAX / ZOOM_MIN))
+
+
+def slider_to_zoom(v):
+    return clamp_zoom(ZOOM_MIN * (ZOOM_MAX / ZOOM_MIN) ** (v / ZOOM_SLIDER_MAX))
 BASE_CAP = 3000  # cạnh dài tối đa (điểm ảnh) của ảnh nền cả trang; zoom lớn hơn thì vẽ riêng vùng đang xem
 TILE = 512       # cạnh một ô ảnh nét (điểm ảnh thật của màn hình); các ô được vẽ song song ở nhiều nhân CPU
 TILE_CACHE = 192  # số ô ảnh nét giữ trong bộ nhớ (~1 MB/ô), kéo qua lại vùng đã xem là hiện ngay
@@ -3064,8 +3080,7 @@ class DocumentView(QWidget):
 
     def split_zoom_step(self, d):
         cur = self.split_zoom or self.zoom
-        i = min(range(len(ZOOMS)), key=lambda k: abs(ZOOMS[k] - cur))
-        new = ZOOMS[max(0, min(len(ZOOMS) - 1, i + d))]
+        new = clamp_zoom(cur + d * ZOOM_STEP)
         if new == cur:
             return
         bar = self.split_scroll.verticalScrollBar()
@@ -3144,6 +3159,7 @@ class DocumentView(QWidget):
 
     def set_zoom(self, z, anchor=None):
         """Đổi mức zoom, giữ nguyên điểm đang nhìn (giữa khung, hoặc vị trí chuột khi Ctrl + lăn)."""
+        z = clamp_zoom(z)
         if z == self.zoom:
             return
         vp = self.scroll.viewport()
@@ -3184,8 +3200,7 @@ class DocumentView(QWidget):
         self._detail_timer.start()  # quay lại tab này: vẽ lại vùng nét nếu cần
 
     def zoom_step(self, d, anchor=None):
-        i = min(range(len(ZOOMS)), key=lambda k: abs(ZOOMS[k] - self.zoom))
-        self.set_zoom(ZOOMS[max(0, min(len(ZOOMS) - 1, i + d))], anchor)
+        self.set_zoom(clamp_zoom(self.zoom + d * ZOOM_STEP), anchor)
 
     # ================= thao tác trang =================
     def delete_page(self):
@@ -3985,15 +4000,19 @@ class MainWindow(QMainWindow):
 
         tbtn("−", "Thu nhỏ (Ctrl + lăn chuột xuống)", lambda: self.on_cur("zoom_step", -1))
         self.zoom_slider = QSlider(Qt.Horizontal)
-        self.zoom_slider.setRange(0, len(ZOOMS) - 1)
+        self.zoom_slider.setRange(0, ZOOM_SLIDER_MAX)
         self.zoom_slider.setFixedWidth(150)
-        self.zoom_slider.valueChanged.connect(lambda i: self.on_cur("set_zoom", ZOOMS[i]))
+        self.zoom_slider.valueChanged.connect(lambda v: self.on_cur("set_zoom", slider_to_zoom(v)))
         h.addWidget(self.zoom_slider)
         tbtn("+", "Phóng to (Ctrl + lăn chuột lên)", lambda: self.on_cur("zoom_step", 1))
         self.zoom_combo = QComboBox()
+        self.zoom_combo.setEditable(True)
+        self.zoom_combo.setInsertPolicy(QComboBox.NoInsert)
         self.zoom_combo.addItems([f"{z}%" for z in ZOOMS])
         self.zoom_combo.setCurrentIndex(ZOOMS.index(100))
-        self.zoom_combo.currentIndexChanged.connect(lambda i: self.on_cur("set_zoom", ZOOMS[i]))
+        self.zoom_combo.setToolTip(f"Chọn hoặc gõ tỉ lệ ({ZOOM_MIN}–{ZOOM_MAX}%) rồi nhấn Enter")
+        self.zoom_combo.activated.connect(lambda i: self.on_cur("set_zoom", ZOOMS[i]) if 0 <= i < len(ZOOMS) else None)
+        self.zoom_combo.lineEdit().returnPressed.connect(self.zoom_typed)
         h.addWidget(self.zoom_combo)
         h.addSpacing(8)
         tbtn("⛶", "Toàn màn hình", self.toggle_fullscreen)
@@ -4034,6 +4053,13 @@ class MainWindow(QMainWindow):
         else:
             self.showFullScreen()
 
+    def zoom_typed(self):
+        """Gõ tỉ lệ bất kỳ vào ô zoom (vd. 103 hoặc 103%) rồi nhấn Enter."""
+        m = re.search(r"\d+(?:[.,]\d+)?", self.zoom_combo.currentText())
+        if m and self.cur():
+            self.cur().set_zoom(clamp_zoom(float(m.group().replace(",", "."))))
+        self.sync_toolbar()
+
     def sync_toolbar(self):
         """Cập nhật thanh điều hướng dưới cùng và tiêu đề cửa sổ theo tab đang chọn."""
         v = self.cur()
@@ -4048,8 +4074,9 @@ class MainWindow(QMainWindow):
             self.page_combo.setCurrentIndex(v.page_idx)
             self.page_combo.setEditText(str(v.page_idx + 1))
             self.page_count_label.setText(f"/ {n}")
-            self.zoom_combo.setCurrentIndex(ZOOMS.index(v.zoom))
-            self.zoom_slider.setValue(ZOOMS.index(v.zoom))
+            self.zoom_combo.setCurrentIndex(ZOOMS.index(v.zoom) if v.zoom in ZOOMS else -1)
+            self.zoom_combo.setEditText(f"{v.zoom}%")
+            self.zoom_slider.setValue(zoom_to_slider(v.zoom))
             self.setWindowTitle(f"{v.tab_title()} - {APP_NAME}")
         else:
             self.page_combo.clear()
