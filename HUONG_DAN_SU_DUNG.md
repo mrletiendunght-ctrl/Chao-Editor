@@ -152,7 +152,7 @@ Vùng được dán **đúng vị trí cũ** trên trang. Khi cắt, các trang 
 - Nội dung đã xóa là **xóa hẳn**, không phải che đi.
 - **Xóa vùng** và **Cắt** xóa **cả đường kẻ** nếu đường đó chạm vào vùng, kể cả phần nằm ngoài.
 - **Tìm và Thay thế** (Ctrl+F tìm, Ctrl+H thay; menu Sửa hoặc nút **Thay thế…** trên thanh công cụ): nhập chữ cần tìm, bấm **Tìm tiếp** hoặc **Tìm tất cả** (danh sách kết quả, nhấp để tới đúng chỗ, tô cam). Thẻ **Thay thế**: nhập chữ mới, bấm **Thay thế** (từng chỗ) hoặc **Thay tất cả**. Chữ mới giữ font, chiều cao, độ rộng, màu và vị trí của chữ cũ. **Tùy chọn >>**: phân biệt hoa/thường, khớp nguyên từ, căn chữ mới (trái/giữa/phải) và phạm vi trang. Ctrl+Z để hoàn tác.
-- Nhấn **Esc** để hủy lệnh đang làm (đóng bảng chèn chữ, bỏ vùng chọn, rồi tắt chế độ đang bật).
+- Nhấn **Esc** một lần là thoát hết lệnh đang làm, ở bất kỳ công cụ nào (chọn vùng, xóa vùng, xóa chữ, chèn chữ, vẽ đường, ghi chú, tô sáng, khung, đặt ảnh…): đóng bảng chèn chữ, bỏ vùng chọn, tắt chế độ, về trạng thái bình thường. Esc trong bảng Tìm / Thay thế cũng đóng bảng đó. Không có lệnh nào đang bật mà đang toàn màn hình thì Esc thoát toàn màn hình.
 - **Xóa chữ** xóa nguyên từ, dù bạn chỉ chạm một phần.
 - Vùng đã dán không sửa được như chữ gốc.
 
