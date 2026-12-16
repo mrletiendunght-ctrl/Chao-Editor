@@ -1,0 +1,7 @@
+Chao Editor 1.8
+
+- Bản vẽ CAD hiện rõ hơn: nét mảnh được vẽ tối thiểu 1 điểm ảnh nên đậm, rõ như khi xem trên Foxit / Acrobat, không còn mờ xám.
+- Zoom từng bước 1%: nút + / −, Ctrl + lăn chuột; gõ tỉ lệ bất kỳ (vd. 103) vào ô zoom rồi nhấn Enter; thanh trượt mượt ở mọi mức.
+- Bảng chọn trang có thêm kiểu xem danh sách (kèm khổ giấy), tích chọn theo dải, ô gõ trang khi Chèn PDF.
+- Sắp xếp trang (Ctrl+Shift+O): xem tất cả trang dạng ảnh hoặc danh sách, kéo thả nhiều trang, Lên đầu / Xuống cuối / Chuyển tới vị trí / Đảo ngược; Ctrl+Z hoàn tác cả lượt.
+- Esc một lần là thoát hết lệnh đang làm, ở mọi công cụ.
