@@ -64,7 +64,7 @@ Chọn **Tệp → Mở file Office…**. Phần mềm chuyển file sang PDF đ
 
 ### Xem trang
 
-- Phóng to / thu nhỏ: **Ctrl + lăn chuột** (25% đến 1600%), phóng quanh vị trí con trỏ. Trang luôn được vẽ lại đúng mức zoom nên chữ và nét vẽ vẫn nét, không vỡ.
+- Phóng to / thu nhỏ: **Ctrl + lăn chuột** hoặc nút **+ / −** (25% đến 1600%, mỗi bước 1%), phóng quanh vị trí con trỏ. Muốn nhảy nhanh tới một tỉ lệ thì kéo thanh trượt, chọn mức có sẵn trong ô zoom, hoặc gõ số bất kỳ (vd. 103) vào ô zoom rồi nhấn Enter. Trang luôn được vẽ lại đúng mức zoom nên chữ và nét vẽ vẫn nét, không vỡ.
 - Kéo trang: khi không bật chế độ chỉnh sửa nào, **giữ chuột trái và kéo** để di chuyển trang (con trỏ hình bàn tay). Bấm giữ **con lăn chuột** và kéo cũng được, ở mọi chế độ.
 - Lăn chuột quá cuối hoặc đầu trang để sang trang sau hoặc trước.
 - Toàn màn hình: **F11**, nhấn lại để thoát.
