@@ -86,6 +86,7 @@ Chọn **Tệp → Mở file Office…**. Phần mềm chuyển file sang PDF đ
 | Xóa một hoặc nhiều trang (tích chọn hoặc gõ 1, 3, 5-8) | **Ctrl+Del** |
 | Xoay trang đang xem 90° | **Ctrl+R** |
 | Đưa trang lên / xuống | **Ctrl+↑** / **Ctrl+↓**, hoặc kéo thả ảnh trang |
+| Sắp xếp nhiều trang | **Trang → Sắp xếp trang…** (**Ctrl+Shift+O**): xem tất cả trang dạng ảnh hoặc danh sách, kéo thả (giữ Ctrl/Shift để kéo nhiều trang), hoặc dùng nút Lên đầu / Lên / Xuống / Xuống cuối / Chuyển tới vị trí, Đảo ngược; bấm Áp dụng (Ctrl+Z hoàn tác cả lượt) |
 | Chèn trang từ file PDF khác | **Ctrl+I** |
 | Sao chép / cắt trang bất kỳ ra file PDF mới | **Ctrl+Shift+E** (menu Trang > Trích trang…) |
 
@@ -239,6 +240,7 @@ Nhấn **Ctrl+P**. Bên phải hộp thoại là bản xem trước.
 | Ctrl+Shift+E | Trích trang (sao chép / cắt ra file mới) |
 | Ctrl+R | Xoay trang |
 | Ctrl+↑ / Ctrl+↓ | Đưa trang lên / xuống |
+| Ctrl+Shift+O | Sắp xếp trang |
 | PgUp / PgDown | Trang trước / sau |
 | Ctrl+= / Ctrl+- | Phóng to / thu nhỏ |
 | Ctrl+M | Nối PDF |

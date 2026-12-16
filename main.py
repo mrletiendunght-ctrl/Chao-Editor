@@ -46,7 +46,7 @@ import pdf_ops
 import updater
 import version
 from print_dialog import PrintDialog
-from startpage import StartPage, add_recent, logo_icon
+from startpage import StartPage, add_recent, app_settings, logo_icon
 
 APP_NAME = "Chao Editor"
 ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800, 1200, 1600]  # các mức gợi ý trong ô zoom
@@ -1342,6 +1342,389 @@ class PageView(QLabel):
         self.selection_changed.emit()
 
 
+PAPER_SIZES = (("A0", 841, 1189), ("A1", 594, 841), ("A2", 420, 594), ("A3", 297, 420),
+               ("A4", 210, 297), ("A5", 148, 210), ("Letter", 216, 279), ("Legal", 216, 356))
+
+
+def paper_name(rect):
+    """Tên khổ giấy của trang (A0…A5, Letter…), kèm dọc / ngang; khổ lạ thì ghi kích thước mm."""
+    w, h = rect.width * 25.4 / 72, rect.height * 25.4 / 72
+    lo, hi = sorted((w, h))
+    for name, a, b in PAPER_SIZES:
+        if abs(lo - a) <= a * 0.03 and abs(hi - b) <= b * 0.03:
+            return f"{name} {'ngang' if w > h else 'dọc'}"
+    return f"{w:.0f}×{h:.0f} mm"
+
+
+class PageCheckList(QListWidget):
+    """Danh sách trang có ô tích, xem được hai kiểu: ảnh thu nhỏ hoặc danh sách gọn
+    (mỗi trang một dòng, kèm khổ giấy) để chọn nhanh khi file có nhiều trang.
+    Shift + bấm ô tích: tích / bỏ cả dải từ ô bấm trước. Bôi nhiều dòng rồi nhấn Space:
+    tích / bỏ cả vùng. Với reorder=True: không có ô tích, kéo thả để đổi thứ tự trang."""
+    SETTING = "page_pick_view"
+    AUTO_LIST = 60  # chưa chọn kiểu xem lần nào: file nhiều hơn số trang này mở sẵn dạng danh sách
+    ROLE_PREFIX = Qt.UserRole
+    ROLE_PAGE = Qt.UserRole + 1    # số trang gốc (từ 0) của mục
+    ROLE_SUFFIX = Qt.UserRole + 2
+    moved = Signal()               # (reorder) thứ tự vừa đổi do kéo thả
+
+    def __init__(self, doc, checked=(), reorder=False):
+        super().__init__()
+        self.doc = doc
+        self.reorder = reorder
+        self._sizes = None
+        self._anchor = None
+        self._bulk = False
+        self.list_mode = False
+        self.setResizeMode(QListWidget.Adjust)
+        self.setMovement(QListWidget.Static)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        checked = set(checked)
+        for i in range(doc.page_count):
+            item = QListWidgetItem(f"Trang {i + 1}")
+            item.setData(self.ROLE_PAGE, i)
+            if not reorder:
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if i in checked else Qt.CheckState.Unchecked)
+            self.addItem(item)
+        if not reorder:
+            self.itemChanged.connect(self._on_item_changed)
+        saved = app_settings().value(self.SETTING, "")
+        self.set_list_mode(saved == "list" if saved else doc.page_count > self.AUTO_LIST, save=False)
+
+    # ---------- kiểu xem ----------
+    def set_list_mode(self, on, save=True):
+        cur = self.currentItem()
+        self.list_mode = bool(on)
+        if on:
+            if self._sizes is None:
+                self._sizes = [self._describe(i) for i in range(self.count())]
+            self.setViewMode(QListWidget.ListMode)
+            self.setFlow(QListWidget.LeftToRight)
+            self.setWrapping(True)
+            self.setIconSize(QSize(0, 0))
+            self.setGridSize(QSize(max(170, self._text_width() + 50), 26))
+            self.setSpacing(0)
+        else:
+            self.setViewMode(QListWidget.IconMode)
+            self.setIconSize(QSize(120, 170))
+            self.setGridSize(QSize(150, 220))
+        if self.reorder:
+            # Movement Static tắt kéo thả của Qt; ở đây tự xử lý thả (dropEvent) nên bật lại
+            self.setDragEnabled(True)
+            self.viewport().setAcceptDrops(True)
+            self.setDropIndicatorShown(True)
+            self.setDragDropMode(QAbstractItemView.InternalMove)
+            self.setDefaultDropAction(Qt.MoveAction)
+        self.relabel_all()
+        self.doItemsLayout()
+        if save:
+            app_settings().setValue(self.SETTING, "list" if on else "thumbs")
+        if cur is not None:
+            self.scrollToItem(cur)
+
+    def _describe(self, i):
+        try:
+            page = self.doc[i]
+            text = paper_name(page.rect)
+            label = page.get_label() if hasattr(page, "get_label") else ""
+        except Exception:
+            return ""
+        if label and label != str(i + 1):
+            text = f"{label} · {text}"
+        return text
+
+    def _text_width(self):
+        fm = self.fontMetrics()
+        longest = max(self._sizes, key=len, default="")
+        n = self.count()
+        extra = f" → {n}" if self.reorder else ""
+        return fm.horizontalAdvance(f"✔ Trang {n}{extra}   {longest}")
+
+    def page_of(self, row):
+        return self.item(row).data(self.ROLE_PAGE)
+
+    def order(self):
+        """Thứ tự trang hiện tại: danh sách số trang gốc (từ 0)."""
+        return [self.page_of(r) for r in range(self.count())]
+
+    def _relabel(self, i):
+        item = self.item(i)
+        page = item.data(self.ROLE_PAGE)
+        text = f"{item.data(self.ROLE_PREFIX) or ''}Trang {page + 1}{item.data(self.ROLE_SUFFIX) or ''}"
+        if self.list_mode and self._sizes and self._sizes[page]:
+            text += f"   {self._sizes[page]}"
+        if item.text() != text:
+            item.setText(text)
+
+    def relabel_all(self):
+        self.blockSignals(True)
+        for i in range(self.count()):
+            self._relabel(i)
+        self.blockSignals(False)
+
+    def mark(self, i, prefix="", color=None, suffix=""):
+        """Đổi dấu (✔ / ✖) và màu nền của dòng i, giữ đúng chữ theo kiểu xem hiện tại."""
+        item = self.item(i)
+        item.setData(self.ROLE_PREFIX, prefix)
+        item.setData(self.ROLE_SUFFIX, suffix)
+        self._relabel(i)
+        item.setBackground(QColor(color) if color else QColor(0, 0, 0, 0))
+
+    # ---------- tích theo dải ----------
+    def _on_item_changed(self, item):
+        if self._bulk:
+            return
+        row = self.row(item)
+        if (QApplication.keyboardModifiers() & Qt.ShiftModifier) and self._anchor is not None:
+            lo, hi = sorted((self._anchor, row))
+            self._set_range(range(lo, hi + 1), item.checkState())
+        self._anchor = row
+
+    def _set_range(self, rows, state):
+        self._bulk = True
+        self.blockSignals(True)
+        for r in rows:
+            self.item(r).setCheckState(state)
+        self.blockSignals(False)
+        self._bulk = False
+
+    def keyPressEvent(self, e):
+        sel = self.selectedItems()
+        if not self.reorder and e.key() == Qt.Key_Space and len(sel) > 1:
+            cur = self.currentItem() or sel[0]
+            state = (Qt.CheckState.Unchecked if cur.checkState() == Qt.CheckState.Checked
+                     else Qt.CheckState.Checked)
+            self._set_range(sorted(self.row(it) for it in sel), state)
+            self._anchor = self.row(cur)
+            self.itemChanged.emit(cur)  # báo hộp thoại cập nhật một lần
+            return
+        super().keyPressEvent(e)
+
+    # ---------- đổi thứ tự (reorder) ----------
+    def move_rows(self, rows, to):
+        """Đưa các dòng rows (giữ thứ tự) tới trước dòng 'to' (= count là cuối)."""
+        rows = sorted(set(rows))
+        if not rows:
+            return
+        to -= sum(1 for r in rows if r < to)   # vị trí sau khi đã rút các dòng ra
+        items = [self.takeItem(r) for r in reversed(rows)][::-1]
+        for k, it in enumerate(items):
+            self.insertItem(to + k, it)
+        self.setCurrentItem(items[0])   # (đặt mục hiện tại sẽ bỏ chọn các mục khác)
+        self.clearSelection()
+        for it in items:
+            it.setSelected(True)
+        self.scrollToItem(items[0])
+        self.moved.emit()
+
+    def dropEvent(self, e):
+        if not self.reorder or e.source() is not self:
+            return super().dropEvent(e)
+        pos = e.position().toPoint()
+        idx = self.indexAt(pos)
+        if idx.isValid():
+            r = self.visualRect(idx)
+            after = pos.x() > r.center().x() if self.list_mode or self.viewMode() == QListWidget.IconMode \
+                else pos.y() > r.center().y()
+            to = idx.row() + (1 if after else 0)
+        else:
+            to = self.count()
+        rows = [self.row(it) for it in self.selectedItems()]
+        # Không để Qt tự chuyển / chép mục, tự làm ở move_rows cho đúng thứ tự
+        e.setDropAction(Qt.CopyAction)
+        e.accept()
+        self.setState(QAbstractItemView.NoState)
+        self.viewport().update()
+        QTimer.singleShot(0, lambda: self.move_rows(rows, to))
+
+
+def view_switch(page_list):
+    """Hai nút Ảnh thu nhỏ / Danh sách để đổi kiểu xem của PageCheckList."""
+    box = QWidget()
+    lay = QHBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(0)
+    lay.addWidget(QLabel("Xem: "))
+    for text, tip, on in (("Ảnh thu nhỏ", "Xem trang dạng ảnh thu nhỏ", False),
+                          ("Danh sách", "Xem dạng danh sách gọn, mỗi trang một dòng kèm khổ giấy, "
+                                        "hợp khi file có nhiều bản vẽ", True)):
+        b = QToolButton()
+        b.setText(text)
+        b.setToolTip(tip)
+        b.setCheckable(True)
+        b.setAutoExclusive(True)
+        b.setChecked(page_list.list_mode == on)
+        b.toggled.connect(lambda checked, v=on: checked and page_list.set_list_mode(v))
+        lay.addWidget(b)
+    hint = QLabel("  Shift+bấm ô: tích cả dải · bôi nhiều dòng rồi nhấn Space: tích / bỏ cả vùng")
+    hint.setObjectName("hint")
+    hint.setStyleSheet("color:gray;")
+    lay.addWidget(hint)
+    return box
+
+
+class ReorderPagesDialog(QDialog):
+    """Sắp xếp trang: xem toàn bộ trang (ảnh thu nhỏ hoặc danh sách), kéo thả hoặc dùng nút
+    để đổi thứ tự, rồi áp dụng một lần (Ctrl+Z hoàn tác cả lượt)."""
+
+    def __init__(self, parent, doc, current_page, render_src=None, icons=None):
+        super().__init__(parent)
+        self.setWindowTitle("Sắp xếp trang")
+        self.resize(940, 740)
+        self.doc = doc
+        self.count = doc.page_count
+        root = QVBoxLayout(self)
+        root.addWidget(QLabel(
+            f"File có {self.count} trang. Kéo thả trang tới chỗ mới (giữ Ctrl / Shift để chọn nhiều trang "
+            "rồi kéo cùng lúc), hoặc chọn trang rồi dùng các nút bên dưới."))
+
+        self.list = PageCheckList(doc, reorder=True)
+        root.addWidget(self.list, 1)
+        self._thumbs = fast_render.ThumbLoader(self.list, 120, 170, self)
+        self._next_thumb = 0
+        self._thumb_timer = QTimer(self)
+        self._thumb_timer.timeout.connect(self._thumb_step)
+        if render_src:
+            have = set()
+            for i, ic in (icons or {}).items():
+                if i < self.count and not ic.isNull():
+                    self.list.item(i).setIcon(ic)
+                    have.add(i)
+            self._thumbs.start(render_src[0], render_src[1], self.count, current_page, skip=have)
+        else:
+            self._thumb_timer.start(0)
+
+        row = QHBoxLayout()
+        for text, tip, fn in (
+                ("⤒ Lên đầu", "Đưa các trang đang chọn lên đầu tài liệu", lambda: self.move_to(0)),
+                ("▲ Lên", "Đưa các trang đang chọn lên trước một trang", lambda: self.step(-1)),
+                ("▼ Xuống", "Đưa các trang đang chọn xuống sau một trang", lambda: self.step(1)),
+                ("⤓ Xuống cuối", "Đưa các trang đang chọn xuống cuối tài liệu",
+                 lambda: self.move_to(self.count))):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda *_, f=fn: f())
+            row.addWidget(b)
+        row.addSpacing(12)
+        row.addWidget(QLabel("Chuyển tới vị trí"))
+        self.spin_to = QSpinBox()
+        self.spin_to.setRange(1, self.count)
+        row.addWidget(self.spin_to)
+        b_go = QPushButton("Chuyển")
+        b_go.setToolTip("Đưa các trang đang chọn tới vị trí này (trang chọn đầu tiên sẽ là trang số này)")
+        b_go.clicked.connect(lambda *_: self.move_to_number(self.spin_to.value()))
+        row.addWidget(b_go)
+        row.addStretch()
+        root.addLayout(row)
+
+        row2 = QHBoxLayout()
+        b_rev = QPushButton("Đảo ngược thứ tự")
+        b_rev.clicked.connect(lambda *_: self.reverse())
+        b_reset = QPushButton("Về thứ tự ban đầu")
+        b_reset.clicked.connect(lambda *_: self.reset())
+        row2.addWidget(b_rev)
+        row2.addWidget(b_reset)
+        row2.addStretch()
+        sw = view_switch(self.list)
+        sw.findChild(QLabel, "hint").setText(
+            "  Trang đổi chỗ được tô vàng, ghi vị trí mới sau dấu →")
+        row2.addWidget(sw)
+        root.addLayout(row2)
+
+        self.lbl_info = QLabel()
+        self.lbl_info.setStyleSheet("color:#1a73e8; font-weight:bold;")
+        root.addWidget(self.lbl_info)
+
+        bottom = QHBoxLayout()
+        bottom.addStretch()
+        btn_ok = QPushButton("Áp dụng")
+        btn_ok.setDefault(True)
+        btn_ok.clicked.connect(self.accept)
+        btn_cancel = QPushButton("Hủy")
+        btn_cancel.clicked.connect(self.reject)
+        bottom.addWidget(btn_ok)
+        bottom.addWidget(btn_cancel)
+        root.addLayout(bottom)
+
+        self.list.moved.connect(self.refresh)
+        if 0 <= current_page < self.count:
+            self.list.setCurrentRow(current_page)
+            self.list.scrollToItem(self.list.item(current_page))
+        self.refresh()
+
+    def _thumb_step(self):
+        if self._next_thumb >= self.list.count():
+            self._thumb_timer.stop()
+            return
+        it = self.list.item(self._next_thumb)
+        it.setIcon(make_icon(self.doc, it.data(PageCheckList.ROLE_PAGE), 0.2))
+        self._next_thumb += 1
+
+    def selected_rows(self):
+        rows = sorted(self.list.row(it) for it in self.list.selectedItems())
+        if not rows and self.list.currentRow() >= 0:
+            rows = [self.list.currentRow()]
+        return rows
+
+    def move_to(self, to):
+        self.list.move_rows(self.selected_rows(), to)
+
+    def move_to_number(self, n):
+        """Trang chọn đầu tiên trở thành trang số n trong thứ tự mới."""
+        rows = self.selected_rows()
+        if not rows:
+            return
+        rest = [r for r in range(self.list.count()) if r not in rows]
+        k = max(0, min(n - 1, len(rest)))
+        self.list.move_rows(rows, rest[k] if k < len(rest) else self.list.count())
+
+    def step(self, d):
+        rows = self.selected_rows()
+        if not rows:
+            return
+        if d < 0 and rows[0] > 0:
+            self.list.move_rows(rows, rows[0] - 1)
+        elif d > 0 and rows[-1] < self.list.count() - 1:
+            self.list.move_rows(rows, rows[-1] + 2)
+
+    def _rebuild(self, order):
+        """Xếp lại danh sách theo thứ tự order (số trang gốc), giữ ảnh đã có."""
+        by_page = {}
+        while self.list.count():
+            it = self.list.takeItem(0)
+            by_page[it.data(PageCheckList.ROLE_PAGE)] = it
+        for p in order:
+            self.list.addItem(by_page[p])
+        self.list.moved.emit()
+
+    def reverse(self):
+        self._rebuild(self.list.order()[::-1])
+
+    def reset(self):
+        self._rebuild(range(self.count))
+
+    def refresh(self):
+        order = self.list.order()
+        moved = 0
+        for r, p in enumerate(order):
+            if p != r:
+                moved += 1
+                self.list.mark(r, "", "#ffe08a", f" → {r + 1}")
+            else:
+                self.list.mark(r)
+        self.lbl_info.setText(f"{moved} trang đổi chỗ. Bấm Áp dụng để lưu thứ tự mới (Ctrl+Z để hoàn tác)."
+                              if moved else "Thứ tự chưa thay đổi.")
+
+    def new_order(self):
+        return self.list.order()
+
+    def done(self, r):
+        self._thumb_timer.stop()
+        self._thumbs.stop()
+        super().done(r)
+
+
 class InsertPdfDialog(QDialog):
     """Chèn PDF: tích chọn trang của file cần chèn, chọn vị trí theo số trang của file đang mở.
     Có thể thêm nhiều đợt (mỗi đợt một nhóm trang và một vị trí) rồi chèn một lần."""
@@ -1357,19 +1740,9 @@ class InsertPdfDialog(QDialog):
 
         root.addWidget(QLabel(
             f"File chèn: {os.path.basename(src_path)} ({self.src.page_count} trang). "
-            "Tích chọn các trang muốn chèn."))
+            "Tích chọn các trang muốn chèn, hoặc gõ số trang vào ô bên dưới."))
 
-        self.list = QListWidget()
-        self.list.setViewMode(QListWidget.IconMode)
-        self.list.setIconSize(QSize(120, 170))
-        self.list.setGridSize(QSize(150, 220))
-        self.list.setResizeMode(QListWidget.Adjust)
-        self.list.setMovement(QListWidget.Static)
-        for i in range(self.src.page_count):
-            item = QListWidgetItem(f"Trang {i + 1}")
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Unchecked)
-            self.list.addItem(item)
+        self.list = PageCheckList(self.src)
         root.addWidget(self.list, 1)
         # Thumbnail được vẽ song song ở các tiến trình nền, cửa sổ không bị treo
         self._next_thumb = 0
@@ -1386,7 +1759,15 @@ class InsertPdfDialog(QDialog):
         row.addWidget(b_all)
         row.addWidget(b_none)
         row.addStretch()
+        row.addWidget(view_switch(self.list))
         root.addLayout(row)
+
+        frow = QHBoxLayout()
+        frow.addWidget(QLabel("Trang cần chèn:"))
+        self.ed_pages = QLineEdit()
+        self.ed_pages.setPlaceholderText("Ví dụ: 1, 3, 5-8")
+        frow.addWidget(self.ed_pages, 1)
+        root.addLayout(frow)
 
         prow = QHBoxLayout()
         prow.addWidget(QLabel("Vị trí chèn:"))
@@ -1433,6 +1814,7 @@ class InsertPdfDialog(QDialog):
 
         # Kết nối sau khi đã tạo đủ các ô để không gọi cập nhật sớm
         self.list.itemChanged.connect(self.update_info)
+        self.ed_pages.textEdited.connect(self.on_text_edited)
         self.cb_where.currentIndexChanged.connect(self.update_info)
         self.spin_page.valueChanged.connect(self.update_info)
         self.update_info()
@@ -1450,6 +1832,15 @@ class InsertPdfDialog(QDialog):
             self.list.item(i).setCheckState(state)
         self.list.blockSignals(False)
         self.update_info()
+
+    def on_text_edited(self, text):
+        chosen = set(parse_pages(text, self.list.count()))
+        self.list.blockSignals(True)
+        for i in range(self.list.count()):
+            self.list.item(i).setCheckState(
+                Qt.CheckState.Checked if i in chosen else Qt.CheckState.Unchecked)
+        self.list.blockSignals(False)
+        self.update_info(from_text=True)
 
     def selected_pages(self):
         """Danh sách chỉ số trang (từ 0) đã tích chọn, giữ thứ tự gốc."""
@@ -1502,10 +1893,13 @@ class InsertPdfDialog(QDialog):
                 f"(thành trang {new} trong file mới)")
         self.update_info()
 
-    def update_info(self, *_):
+    def update_info(self, *_, from_text=False):
         self.spin_page.setEnabled(self.cb_where.currentIndex() != 2)
         self.mark_checked()
-        n = len(self.selected_pages())
+        sel = self.selected_pages()
+        if not from_text:
+            self.ed_pages.setText(format_pages(sel))
+        n = len(sel)
         total = sum(len(pages) for _, pages in self.queue)
         parts = []
         if n:
@@ -1519,10 +1913,8 @@ class InsertPdfDialog(QDialog):
         """Tô xanh và gắn dấu ✔ cho trang đang tích, để nhìn rõ trang nào được chọn."""
         self.list.blockSignals(True)
         for i in range(self.list.count()):
-            item = self.list.item(i)
-            on = item.checkState() == Qt.CheckState.Checked
-            item.setText(f"✔ Trang {i + 1}" if on else f"Trang {i + 1}")
-            item.setBackground(QColor("#9cc2f7") if on else QColor(0, 0, 0, 0))
+            on = self.list.item(i).checkState() == Qt.CheckState.Checked
+            self.list.mark(i, "✔ " if on else "", "#9cc2f7" if on else None)
         self.list.blockSignals(False)
 
     def batches(self):
@@ -1575,18 +1967,7 @@ class DeletePagesDialog(QDialog):
             f"File đang mở có {self.count} trang. Tích chọn các trang muốn {self.ACTION}, "
             "hoặc gõ số trang vào ô bên dưới."))
 
-        self.list = QListWidget()
-        self.list.setViewMode(QListWidget.IconMode)
-        self.list.setIconSize(QSize(120, 170))
-        self.list.setGridSize(QSize(150, 220))
-        self.list.setResizeMode(QListWidget.Adjust)
-        self.list.setMovement(QListWidget.Static)
-        for i in range(self.count):
-            item = QListWidgetItem(f"Trang {i + 1}")
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if i == current_page
-                               else Qt.CheckState.Unchecked)
-            self.list.addItem(item)
+        self.list = PageCheckList(doc, (current_page,))
         root.addWidget(self.list, 1)
         self._next_thumb = 0
         self._thumb_timer = QTimer(self)
@@ -1612,6 +1993,7 @@ class DeletePagesDialog(QDialog):
             b.clicked.connect(lambda *_, f=fn: self.set_where(f))
             row.addWidget(b)
         row.addStretch()
+        row.addWidget(view_switch(self.list))
         root.addLayout(row)
 
         prow = QHBoxLayout()
@@ -1656,11 +2038,9 @@ class DeletePagesDialog(QDialog):
     def _apply_checks(self, chosen):
         self.list.blockSignals(True)
         for i in range(self.list.count()):
-            item = self.list.item(i)
             on = i in chosen
-            item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
-            item.setText(f"{self.MARK}Trang {i + 1}" if on else f"Trang {i + 1}")
-            item.setBackground(QColor(self.COLOR) if on else QColor(0, 0, 0, 0))
+            self.list.item(i).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            self.list.mark(i, self.MARK if on else "", self.COLOR if on else None)
         self.list.blockSignals(False)
 
     def set_where(self, fn):
@@ -3375,6 +3755,23 @@ class DocumentView(QWidget):
         self.page_idx = new
         self.changed()
 
+    def reorder_pages(self):
+        """Mở bảng Sắp xếp trang: kéo thả đổi thứ tự nhiều trang, áp dụng một bước hoàn tác."""
+        icons = {i: self.thumbs.item(i).icon() for i in range(self.thumbs.count())}
+        dlg = ReorderPagesDialog(self, self.doc, self.page_idx,
+                                 (self.render_src, self.render_token) if self.render_src else None, icons)
+        if not dlg.exec():
+            return
+        order = dlg.new_order()
+        if order == list(range(self.doc.page_count)):
+            return
+        self.snapshot()
+        self.doc.select(order)
+        moved = sum(1 for r, p in enumerate(order) if r != p)
+        self.page_idx = order.index(self.page_idx) if self.page_idx in order else 0
+        self.changed()
+        self.main.statusBar().showMessage(f"Đã sắp xếp lại {moved} trang. Ctrl+Z để hoàn tác.")
+
     def on_thumb_moved(self, src, row):
         """Người dùng kéo thả thumbnail để đổi thứ tự trang (đưa trang src lên trước trang row)."""
         if not self.doc or not (0 <= src < self.doc.page_count) or row in (src, src + 1):
@@ -3866,6 +4263,8 @@ class MainWindow(QMainWindow):
                                 "Đổi chỗ trang với trang phía trước")
         self.act_down = self._act("Đưa trang xuống", lambda: self.on_cur("move_page", 1), "Ctrl+Down",
                                   "Đổi chỗ trang với trang phía sau")
+        self.act_reorder = self._act("Sắp xếp trang…", lambda: self.on_cur("reorder_pages"), "Ctrl+Shift+O",
+                                     "Xem tất cả trang (ảnh hoặc danh sách) và kéo thả để đổi thứ tự")
         self.act_prev = self._act("Trang trước", lambda: self.step_page(-1), "PgUp")
         self.act_next = self._act("Trang sau", lambda: self.step_page(1), "PgDown")
         self.act_zoom_in = self._act("Phóng to", lambda: self.on_cur("zoom_step", 1), "Ctrl+=")
@@ -3895,7 +4294,7 @@ class MainWindow(QMainWindow):
                               self.act_rect, self.act_oval, self.act_arrow, self.act_cloud, self.act_color, None,
                               self.act_image])
         add_menu("&Trang", [self.act_insert, self.act_delete, self.act_extract, self.act_split_pdf, self.act_rotate, None,
-                            self.act_up, self.act_down, None, self.act_prev, self.act_next])
+                            self.act_up, self.act_down, self.act_reorder, None, self.act_prev, self.act_next])
         add_menu("&Xem", [self.act_zoom_in, self.act_zoom_out, None,
                           self.act_lay_single, self.act_lay_cont, self.act_lay_facing, self.act_lay_cfacing,
                           self.act_cover, None, self.act_split_h, self.act_split_v, self.act_split_off, None,
@@ -3914,7 +4313,7 @@ class MainWindow(QMainWindow):
                  self.act_tsel: "tsel", self.act_text: "text", self.act_replace: "replace",
                  self.act_insert: "insert_pdf", self.act_delete: "delete_page", self.act_extract: "extract",
                  self.act_split_pdf: "tach_pdf", self.act_rotate: "rotate", self.act_up: "page_up",
-                 self.act_down: "page_down"}
+                 self.act_down: "page_down", self.act_reorder: "reorder"}
         for a, key in icons.items():
             a.setIcon(markup.tool_icon(key))   # icon hiện cả trên thanh công cụ và trong menu
         tb = QToolBar("Công cụ")
@@ -3928,7 +4327,7 @@ class MainWindow(QMainWindow):
             self.act_select, self.act_copy, self.act_cut, self.act_paste, None,
             self.act_tsel, self.act_text, self.act_replace, None,
             self.act_insert, self.act_delete, self.act_extract, self.act_split_pdf, self.act_rotate,
-            self.act_up, self.act_down,
+            self.act_up, self.act_down, self.act_reorder,
         ]
         for it in layout:
             if it is None:
