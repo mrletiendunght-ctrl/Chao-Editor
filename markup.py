@@ -518,6 +518,11 @@ def _action_icon(p, kind):
         head.lineTo(52, 58)
         head.closeSubpath()
         p.drawPath(head)
+    elif kind == "reorder":
+        sheet(2, 4, 26, 34, "#e3f2fd", "#1e88e5")
+        sheet(20, 24, 26, 34, "#fff3e0", "#fb8c00")
+        arrow(QPointF(56, 32), QPointF(56, 4), "#7e57c2", 4, 7)
+        arrow(QPointF(56, 32), QPointF(56, 60), "#7e57c2", 4, 7)
     elif kind in ("page_up", "page_down"):
         sheet(4, 6, 34, 48, "#ffffff", "#546e7a")
         badge(46, 44 if kind == "page_down" else 20, 14, "#7e57c2", "down" if kind == "page_down" else "up")
