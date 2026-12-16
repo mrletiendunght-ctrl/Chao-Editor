@@ -3749,6 +3749,7 @@ class MainWindow(QMainWindow):
             lambda *_: self.apply_theme() if self.theme.mode == "auto" else None)
         self.statusBar().showMessage("Mở PDF (Ctrl+O). Có thể mở nhiều file cùng lúc bằng các tab.")
         self.sync_toolbar()
+        QApplication.instance().installEventFilter(self)   # Esc ở mọi nơi: thoát hết lệnh (esc_filter)
 
     # ================= tiện ích =================
     def cur(self):
@@ -3818,7 +3819,8 @@ class MainWindow(QMainWindow):
         self.act_comment = self._mode_act("Ghi chú", "Khoanh vùng và nhập ghi chú")
         self.act_tsel = self._mode_act("Xóa chữ", "Quét chọn chữ trên trang, nhấn Delete để xóa, "
                                        "rồi chọn trang áp dụng (đường và hình giữ nguyên)")
-        self.act_cancel = self._act("Hủy lệnh", self.cancel_command, "Esc", "Hủy lệnh đang làm")
+        self.act_cancel = self._act("Hủy lệnh", self.cancel_command, "Esc",
+                                    "Thoát hết lệnh đang làm, về trạng thái bình thường (Esc)")
         self.act_find = self._act("Tìm…", lambda: self.find_replace(False), "Ctrl+F", "Tìm chữ trong file")
         self.act_replace = self._act("Thay thế…", lambda: self.find_replace(True), "Ctrl+H",
                                      "Tìm và thay chữ, giữ đúng font, cỡ và vị trí chữ cũ")
@@ -4012,6 +4014,8 @@ class MainWindow(QMainWindow):
         v.scroll.setFocus()
 
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.KeyPress and self.esc_filter(obj, event):
+            return True
         box = getattr(self, "page_combo", None)
         if box is not None and obj is box.lineEdit():
             if event.type() in (QEvent.Type.FocusIn, QEvent.Type.MouseButtonRelease):
@@ -4361,22 +4365,49 @@ class MainWindow(QMainWindow):
         self.find_dlg.open_tab(replace)
 
     def cancel_command(self):
-        """Esc: hủy từng bước — đóng bảng chèn chữ / bỏ vùng chọn, rồi tắt chế độ đang bật."""
-        v = self.cur()
-        if v is not None and v.text_panel is not None:
+        """Esc: thoát hết lệnh trong một lần nhấn — đóng bảng chèn chữ, bỏ vùng chọn / thao tác kéo
+        đang dở, bỏ ảnh đang chờ đặt, tắt mọi chế độ (kể cả công cụ ghi chú), về trạng thái bình thường.
+        Nếu không có lệnh nào đang bật mà đang toàn màn hình thì thoát toàn màn hình."""
+        busy = bool(self.mode) or self.place_item is not None
+        aw = QApplication.activeWindow()
+        if aw is not None and aw is not self and aw.parentWidget() is self and not aw.isModal():
+            aw.close()         # Esc trong bảng Tìm / Thay… (cửa sổ phụ đang dùng): đóng bảng đó luôn
+            busy = True
+        for v in (self.tabs.widget(i) for i in range(self.tabs.count())):
+            if not isinstance(v, DocumentView):
+                continue
+            pv = v.view
+            if v.text_panel is not None or pv.sel is not None or pv._op is not None \
+                    or pv._pan is not None or pv.highlights or pv.focus_hl is not None:
+                busy = True
             v.close_text_panel()
-            self.statusBar().showMessage("Đã hủy chèn chữ. Nhấn Esc lần nữa để tắt lệnh Chèn chữ.")
-            return
-        if v is not None and (v.view.sel is not None or v.view._op is not None):
-            v.view.clear_selection()
-            self.statusBar().showMessage("Đã bỏ vùng chọn. Nhấn Esc lần nữa để tắt lệnh.")
-            return
-        if self.isFullScreen() and not self.mode:
-            self.toggle_fullscreen()
-            return
-        if self.mode:
+            if pv._pan is not None:
+                pv._pan = None
+                pv.unsetCursor()
+            pv.clear_selection()
+            if pv.mode:
+                pv.mode = None
+                busy = True
+        if busy:
+            self.place_item = None
             self.set_mode(None)
-            self.statusBar().showMessage("Đã hủy lệnh.")
+            self.statusBar().showMessage("Đã thoát lệnh.")
+        elif self.isFullScreen():
+            self.toggle_fullscreen()
+
+    def esc_filter(self, obj, event):
+        """Bắt phím Esc ở mọi nơi trong cửa sổ chính và các bảng không chặn (Chèn chữ, Tìm / Thay…)
+        để một lần Esc là thoát hết lệnh. Hộp thoại chặn và danh sách xổ xuống vẫn tự xử lý Esc."""
+        if event.type() != QEvent.Type.KeyPress or event.key() != Qt.Key.Key_Escape \
+                or event.modifiers() not in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier):
+            return False
+        if QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+            return False
+        w = obj.window() if isinstance(obj, QWidget) else None
+        if w is None or not (w is self or (w.parentWidget() is self and not w.isModal())):
+            return False
+        self.cancel_command()
+        return True
 
     def ask_pages(self, count, current, offer_insert=False):
         """Hỏi phạm vi trang áp dụng. Trả về danh sách chỉ số trang (từ 0), hoặc None nếu hủy.
