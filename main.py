@@ -45,7 +45,7 @@ import pdf_ops
 import updater
 import version
 from print_dialog import PrintDialog
-from startpage import StartPage, add_recent, logo_icon
+from startpage import StartPage, add_recent, app_settings, logo_icon
 
 APP_NAME = "Chao Editor"
 ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800, 1200, 1600]
@@ -1326,6 +1326,162 @@ class PageView(QLabel):
         self.selection_changed.emit()
 
 
+PAPER_SIZES = (("A0", 841, 1189), ("A1", 594, 841), ("A2", 420, 594), ("A3", 297, 420),
+               ("A4", 210, 297), ("A5", 148, 210), ("Letter", 216, 279), ("Legal", 216, 356))
+
+
+def paper_name(rect):
+    """Tên khổ giấy của trang (A0…A5, Letter…), kèm dọc / ngang; khổ lạ thì ghi kích thước mm."""
+    w, h = rect.width * 25.4 / 72, rect.height * 25.4 / 72
+    lo, hi = sorted((w, h))
+    for name, a, b in PAPER_SIZES:
+        if abs(lo - a) <= a * 0.03 and abs(hi - b) <= b * 0.03:
+            return f"{name} {'ngang' if w > h else 'dọc'}"
+    return f"{w:.0f}×{h:.0f} mm"
+
+
+class PageCheckList(QListWidget):
+    """Danh sách trang có ô tích, xem được hai kiểu: ảnh thu nhỏ hoặc danh sách gọn
+    (mỗi trang một dòng, kèm khổ giấy) để chọn nhanh khi file có nhiều trang.
+    Shift + bấm ô tích: tích / bỏ cả dải từ ô bấm trước. Bôi nhiều dòng rồi nhấn Space:
+    tích / bỏ cả vùng."""
+    SETTING = "page_pick_view"
+    AUTO_LIST = 60  # chưa chọn kiểu xem lần nào: file nhiều hơn số trang này mở sẵn dạng danh sách
+
+    def __init__(self, doc, checked=()):
+        super().__init__()
+        self.doc = doc
+        self._sizes = None
+        self._anchor = None
+        self._bulk = False
+        self.list_mode = False
+        self.setResizeMode(QListWidget.Adjust)
+        self.setMovement(QListWidget.Static)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        checked = set(checked)
+        for i in range(doc.page_count):
+            item = QListWidgetItem(f"Trang {i + 1}")
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if i in checked else Qt.CheckState.Unchecked)
+            self.addItem(item)
+        self.itemChanged.connect(self._on_item_changed)
+        saved = app_settings().value(self.SETTING, "")
+        self.set_list_mode(saved == "list" if saved else doc.page_count > self.AUTO_LIST, save=False)
+
+    # ---------- kiểu xem ----------
+    def set_list_mode(self, on, save=True):
+        cur = self.currentItem()
+        self.list_mode = bool(on)
+        if on:
+            if self._sizes is None:
+                self._sizes = [self._describe(i) for i in range(self.count())]
+            self.setViewMode(QListWidget.ListMode)
+            self.setFlow(QListWidget.LeftToRight)
+            self.setWrapping(True)
+            self.setIconSize(QSize(0, 0))
+            self.setGridSize(QSize(max(170, self._text_width() + 50), 26))
+            self.setSpacing(0)
+        else:
+            self.setViewMode(QListWidget.IconMode)
+            self.setIconSize(QSize(120, 170))
+            self.setGridSize(QSize(150, 220))
+        self.blockSignals(True)
+        for i in range(self.count()):
+            self._relabel(i)
+        self.blockSignals(False)
+        self.doItemsLayout()
+        if save:
+            app_settings().setValue(self.SETTING, "list" if on else "thumbs")
+        if cur is not None:
+            self.scrollToItem(cur)
+
+    def _describe(self, i):
+        try:
+            page = self.doc[i]
+            text = paper_name(page.rect)
+            label = page.get_label() if hasattr(page, "get_label") else ""
+        except Exception:
+            return ""
+        if label and label != str(i + 1):
+            text = f"{label} · {text}"
+        return text
+
+    def _text_width(self):
+        fm = self.fontMetrics()
+        longest = max(self._sizes, key=len, default="")
+        return fm.horizontalAdvance(f"✔ Trang {self.count()}   {longest}")
+
+    def _relabel(self, i):
+        item = self.item(i)
+        prefix = item.data(Qt.UserRole) or ""
+        text = f"{prefix}Trang {i + 1}"
+        if self.list_mode and self._sizes and self._sizes[i]:
+            text += f"   {self._sizes[i]}"
+        if item.text() != text:
+            item.setText(text)
+
+    def mark(self, i, prefix="", color=None):
+        """Đổi dấu (✔ / ✖) và màu nền của dòng i, giữ đúng chữ theo kiểu xem hiện tại."""
+        item = self.item(i)
+        item.setData(Qt.UserRole, prefix)
+        self._relabel(i)
+        item.setBackground(QColor(color) if color else QColor(0, 0, 0, 0))
+
+    # ---------- tích theo dải ----------
+    def _on_item_changed(self, item):
+        if self._bulk:
+            return
+        row = self.row(item)
+        if (QApplication.keyboardModifiers() & Qt.ShiftModifier) and self._anchor is not None:
+            lo, hi = sorted((self._anchor, row))
+            self._set_range(range(lo, hi + 1), item.checkState())
+        self._anchor = row
+
+    def _set_range(self, rows, state):
+        self._bulk = True
+        self.blockSignals(True)
+        for r in rows:
+            self.item(r).setCheckState(state)
+        self.blockSignals(False)
+        self._bulk = False
+
+    def keyPressEvent(self, e):
+        sel = self.selectedItems()
+        if e.key() == Qt.Key_Space and len(sel) > 1:
+            cur = self.currentItem() or sel[0]
+            state = (Qt.CheckState.Unchecked if cur.checkState() == Qt.CheckState.Checked
+                     else Qt.CheckState.Checked)
+            self._set_range(sorted(self.row(it) for it in sel), state)
+            self._anchor = self.row(cur)
+            self.itemChanged.emit(cur)  # báo hộp thoại cập nhật một lần
+            return
+        super().keyPressEvent(e)
+
+
+def view_switch(page_list):
+    """Hai nút Ảnh thu nhỏ / Danh sách để đổi kiểu xem của PageCheckList."""
+    box = QWidget()
+    lay = QHBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(0)
+    lay.addWidget(QLabel("Xem: "))
+    for text, tip, on in (("Ảnh thu nhỏ", "Xem trang dạng ảnh thu nhỏ", False),
+                          ("Danh sách", "Xem dạng danh sách gọn, mỗi trang một dòng kèm khổ giấy, "
+                                        "hợp khi file có nhiều bản vẽ", True)):
+        b = QToolButton()
+        b.setText(text)
+        b.setToolTip(tip)
+        b.setCheckable(True)
+        b.setAutoExclusive(True)
+        b.setChecked(page_list.list_mode == on)
+        b.toggled.connect(lambda checked, v=on: checked and page_list.set_list_mode(v))
+        lay.addWidget(b)
+    hint = QLabel("  Shift+bấm ô: tích cả dải · bôi nhiều dòng rồi nhấn Space: tích / bỏ cả vùng")
+    hint.setStyleSheet("color:gray;")
+    lay.addWidget(hint)
+    return box
+
+
 class InsertPdfDialog(QDialog):
     """Chèn PDF: tích chọn trang của file cần chèn, chọn vị trí theo số trang của file đang mở.
     Có thể thêm nhiều đợt (mỗi đợt một nhóm trang và một vị trí) rồi chèn một lần."""
@@ -1341,19 +1497,9 @@ class InsertPdfDialog(QDialog):
 
         root.addWidget(QLabel(
             f"File chèn: {os.path.basename(src_path)} ({self.src.page_count} trang). "
-            "Tích chọn các trang muốn chèn."))
+            "Tích chọn các trang muốn chèn, hoặc gõ số trang vào ô bên dưới."))
 
-        self.list = QListWidget()
-        self.list.setViewMode(QListWidget.IconMode)
-        self.list.setIconSize(QSize(120, 170))
-        self.list.setGridSize(QSize(150, 220))
-        self.list.setResizeMode(QListWidget.Adjust)
-        self.list.setMovement(QListWidget.Static)
-        for i in range(self.src.page_count):
-            item = QListWidgetItem(f"Trang {i + 1}")
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Unchecked)
-            self.list.addItem(item)
+        self.list = PageCheckList(self.src)
         root.addWidget(self.list, 1)
         # Thumbnail được vẽ song song ở các tiến trình nền, cửa sổ không bị treo
         self._next_thumb = 0
@@ -1370,7 +1516,15 @@ class InsertPdfDialog(QDialog):
         row.addWidget(b_all)
         row.addWidget(b_none)
         row.addStretch()
+        row.addWidget(view_switch(self.list))
         root.addLayout(row)
+
+        frow = QHBoxLayout()
+        frow.addWidget(QLabel("Trang cần chèn:"))
+        self.ed_pages = QLineEdit()
+        self.ed_pages.setPlaceholderText("Ví dụ: 1, 3, 5-8")
+        frow.addWidget(self.ed_pages, 1)
+        root.addLayout(frow)
 
         prow = QHBoxLayout()
         prow.addWidget(QLabel("Vị trí chèn:"))
@@ -1417,6 +1571,7 @@ class InsertPdfDialog(QDialog):
 
         # Kết nối sau khi đã tạo đủ các ô để không gọi cập nhật sớm
         self.list.itemChanged.connect(self.update_info)
+        self.ed_pages.textEdited.connect(self.on_text_edited)
         self.cb_where.currentIndexChanged.connect(self.update_info)
         self.spin_page.valueChanged.connect(self.update_info)
         self.update_info()
@@ -1434,6 +1589,15 @@ class InsertPdfDialog(QDialog):
             self.list.item(i).setCheckState(state)
         self.list.blockSignals(False)
         self.update_info()
+
+    def on_text_edited(self, text):
+        chosen = set(parse_pages(text, self.list.count()))
+        self.list.blockSignals(True)
+        for i in range(self.list.count()):
+            self.list.item(i).setCheckState(
+                Qt.CheckState.Checked if i in chosen else Qt.CheckState.Unchecked)
+        self.list.blockSignals(False)
+        self.update_info(from_text=True)
 
     def selected_pages(self):
         """Danh sách chỉ số trang (từ 0) đã tích chọn, giữ thứ tự gốc."""
@@ -1486,10 +1650,13 @@ class InsertPdfDialog(QDialog):
                 f"(thành trang {new} trong file mới)")
         self.update_info()
 
-    def update_info(self, *_):
+    def update_info(self, *_, from_text=False):
         self.spin_page.setEnabled(self.cb_where.currentIndex() != 2)
         self.mark_checked()
-        n = len(self.selected_pages())
+        sel = self.selected_pages()
+        if not from_text:
+            self.ed_pages.setText(format_pages(sel))
+        n = len(sel)
         total = sum(len(pages) for _, pages in self.queue)
         parts = []
         if n:
@@ -1503,10 +1670,8 @@ class InsertPdfDialog(QDialog):
         """Tô xanh và gắn dấu ✔ cho trang đang tích, để nhìn rõ trang nào được chọn."""
         self.list.blockSignals(True)
         for i in range(self.list.count()):
-            item = self.list.item(i)
-            on = item.checkState() == Qt.CheckState.Checked
-            item.setText(f"✔ Trang {i + 1}" if on else f"Trang {i + 1}")
-            item.setBackground(QColor("#9cc2f7") if on else QColor(0, 0, 0, 0))
+            on = self.list.item(i).checkState() == Qt.CheckState.Checked
+            self.list.mark(i, "✔ " if on else "", "#9cc2f7" if on else None)
         self.list.blockSignals(False)
 
     def batches(self):
@@ -1559,18 +1724,7 @@ class DeletePagesDialog(QDialog):
             f"File đang mở có {self.count} trang. Tích chọn các trang muốn {self.ACTION}, "
             "hoặc gõ số trang vào ô bên dưới."))
 
-        self.list = QListWidget()
-        self.list.setViewMode(QListWidget.IconMode)
-        self.list.setIconSize(QSize(120, 170))
-        self.list.setGridSize(QSize(150, 220))
-        self.list.setResizeMode(QListWidget.Adjust)
-        self.list.setMovement(QListWidget.Static)
-        for i in range(self.count):
-            item = QListWidgetItem(f"Trang {i + 1}")
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if i == current_page
-                               else Qt.CheckState.Unchecked)
-            self.list.addItem(item)
+        self.list = PageCheckList(doc, (current_page,))
         root.addWidget(self.list, 1)
         self._next_thumb = 0
         self._thumb_timer = QTimer(self)
@@ -1596,6 +1750,7 @@ class DeletePagesDialog(QDialog):
             b.clicked.connect(lambda *_, f=fn: self.set_where(f))
             row.addWidget(b)
         row.addStretch()
+        row.addWidget(view_switch(self.list))
         root.addLayout(row)
 
         prow = QHBoxLayout()
@@ -1640,11 +1795,9 @@ class DeletePagesDialog(QDialog):
     def _apply_checks(self, chosen):
         self.list.blockSignals(True)
         for i in range(self.list.count()):
-            item = self.list.item(i)
             on = i in chosen
-            item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
-            item.setText(f"{self.MARK}Trang {i + 1}" if on else f"Trang {i + 1}")
-            item.setBackground(QColor(self.COLOR) if on else QColor(0, 0, 0, 0))
+            self.list.item(i).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            self.list.mark(i, self.MARK if on else "", self.COLOR if on else None)
         self.list.blockSignals(False)
 
     def set_where(self, fn):
