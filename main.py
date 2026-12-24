@@ -46,7 +46,7 @@ import pdf_ops
 import updater
 import version
 from print_dialog import PrintDialog
-from startpage import StartPage, add_recent, app_settings, last_page, logo_icon, remember_pages
+from startpage import StartPage, add_recent, app_settings, last_view, logo_icon, remember_views
 
 APP_NAME = "Chao Editor"
 ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800, 1200, 1600]  # các mức gợi ý trong ô zoom
@@ -2886,9 +2886,10 @@ class DocumentView(QWidget):
         self.path = path          # None nếu file gốc là Word/Excel (chưa có đường dẫn PDF)
         self.label = label or (os.path.basename(path) if path else "Chưa đặt tên")
         self.temp_dir = None      # thư mục tạm chứa PDF chuyển từ Word/Excel
-        self.source_path = path   # file người dùng đã mở (kể cả Word/Excel), để ghi nhớ trang đang xem
+        self.source_path = path   # file người dùng đã mở (kể cả Word/Excel), để ghi nhớ chỗ đang xem
         self.page_idx = 0
         self.zoom = 100
+        self._restore = None       # [trang, zoom, x, y] lần xem trước, chờ khung cuộn sẵn sàng để đặt lại
         self.dirty = False
         self.undo_stack = []
         self.encryption = {}       # tham số mã hóa khi lưu, nếu file mở bằng mật khẩu
@@ -2952,6 +2953,9 @@ class DocumentView(QWidget):
         self._track_timer.timeout.connect(self._track_current)
         self.scroll.verticalScrollBar().valueChanged.connect(lambda *_: self._track_timer.start())
         self.scroll.horizontalScrollBar().valueChanged.connect(lambda *_: self._track_timer.start())
+
+        for bar in (self.scroll.horizontalScrollBar(), self.scroll.verticalScrollBar()):
+            bar.valueChanged.connect(lambda *_: main._views_timer.start())
 
         # Khung xem thứ hai (chia đôi màn hình), ẩn khi chưa chia
         self.split_canvas = PagesCanvas(self)
@@ -3358,6 +3362,7 @@ class DocumentView(QWidget):
     def go_to(self, idx, bottom=False):
         if not self.doc or not (0 <= idx < self.doc.page_count):
             return
+        self._restore = None
         self.page_idx = idx
         self.sel_pdf = None
         self.view.clear_selection()
@@ -3404,7 +3409,8 @@ class DocumentView(QWidget):
 
     def _track_current(self):
         if (getattr(self, "_tracking_off", False) or self.canvas.mode not in CONTINUOUS or not self.doc
-                or self.view._op is not None or self.view.sel is not None or self.text_panel is not None):
+                or self.view._op is not None or self.view.sel is not None or self.text_panel is not None
+                or self._restore is not None):
             return
         vp = self.scroll.viewport()
         c = self.canvas.mapFrom(vp, QPoint(vp.width() // 2, vp.height() // 3))
@@ -3543,6 +3549,7 @@ class DocumentView(QWidget):
         z = clamp_zoom(z)
         if z == self.zoom:
             return
+        self._restore = None
         vp = self.scroll.viewport()
         if anchor is None:
             anchor = QPoint(vp.width() // 2, vp.height() // 2)
@@ -3579,6 +3586,39 @@ class DocumentView(QWidget):
             self.window().windowHandle().screenChanged.connect(
                 lambda *_: QTimer.singleShot(50, self._on_dpr_changed))
         self._detail_timer.start()  # quay lại tab này: vẽ lại vùng nét nếu cần
+        if self._restore is not None:
+            QTimer.singleShot(0, self._apply_restore)
+
+    # ---------- nhớ chỗ đang xem ----------
+    def view_state(self):
+        """[trang, zoom, x, y]: x, y là góc trên trái của khung nhìn so với góc trang, theo điểm PDF."""
+        if self._restore is not None:
+            return self._restore       # tab chưa hiện lần nào: giữ nguyên chỗ đã nhớ
+        off, z = self.view.pos(), self.zoom / 100
+        return [self.page_idx, self.zoom,
+                round((self.scroll.horizontalScrollBar().value() - off.x()) / z, 1),
+                round((self.scroll.verticalScrollBar().value() - off.y()) / z, 1)]
+
+    def restore_state(self, state):
+        """Mở lại đúng trang, mức zoom và vị trí cuộn đã nhớ."""
+        page, zoom, x, y = state
+        self.zoom = clamp_zoom(zoom)
+        if page >= self.doc.page_count:     # file đã bị bớt trang: về đầu trang cuối
+            self.go_to(self.doc.page_count - 1)
+            return
+        self.go_to(page)
+        self._restore = [page, self.zoom, x, y]
+        QTimer.singleShot(0, self._apply_restore)     # sau khi go_to đặt thanh cuộn về đầu trang
+
+    def _apply_restore(self):
+        if self._restore is None or not self.doc or not self.isVisible():
+            return      # tab đang ẩn thì khung cuộn chưa có kích thước đúng: chờ showEvent
+        _, _, x, y = self._restore
+        self._restore = None
+        off, z = self.view.pos(), self.zoom / 100
+        self.scroll.horizontalScrollBar().setValue(round(off.x() + x * z))
+        self.scroll.verticalScrollBar().setValue(round(off.y() + y * z))
+        self._track_timer.stop()    # cửa sổ khác cỡ lần trước: vẫn giữ đúng trang đã nhớ
 
     def zoom_step(self, d, anchor=None):
         self.set_zoom(clamp_zoom(self.zoom + d * ZOOM_STEP), anchor)
@@ -4132,11 +4172,11 @@ class MainWindow(QMainWindow):
         self.place_item = None       # con dấu / ảnh / chữ ký đang chờ đặt lên trang
         self.view_layout = "single"   # bố cục trang: single, continuous, facing, cont_facing
         self.cover_page = False       # hai trang: trang bìa đứng riêng
-        # Ghi nhớ trang đang xem ngay khi lật trang (gom các lần lật liên tiếp), để vẫn còn khi máy tắt đột ngột
-        self._page_timer = QTimer(self)
-        self._page_timer.setSingleShot(True)
-        self._page_timer.setInterval(1000)
-        self._page_timer.timeout.connect(self.save_pages)
+        # Ghi nhớ trang, zoom, vị trí cuộn ngay khi thay đổi (gom các thay đổi liên tiếp), để vẫn còn khi máy tắt đột ngột
+        self._views_timer = QTimer(self)
+        self._views_timer.setSingleShot(True)
+        self._views_timer.setInterval(1000)
+        self._views_timer.timeout.connect(self.save_views)
 
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True)
@@ -4513,7 +4553,7 @@ class MainWindow(QMainWindow):
             self.tabs.setTabText(i, view.tab_title())
         if view is self.cur():
             self.sync_toolbar()
-        self._page_timer.start()
+        self._views_timer.start()
 
     def next_tab(self):
         n = self.tabs.count()
@@ -4943,18 +4983,19 @@ class MainWindow(QMainWindow):
         i = self.tabs.addTab(view, view.tab_title())
         self.tabs.setCurrentIndex(i)
         self.remember(path)
-        page = min(last_page(path), d.page_count - 1)
-        if page > 0:
-            view.go_to(page)
-            self.statusBar().showMessage(f"Đã mở: {path} (trang {page + 1}, đang xem lần trước)")
+        state = last_view(path)
+        if state:
+            view.restore_state(state)
+        if view.page_idx > 0:
+            self.statusBar().showMessage(f"Đã mở: {path} (trang {view.page_idx + 1}, đang xem lần trước)")
         else:
             self.statusBar().showMessage(f"Đã mở: {path}")
 
-    def save_pages(self):
-        """Ghi nhớ trang đang xem của mọi file đang mở, để lần sau mở lại đúng trang đó."""
-        self._page_timer.stop()
+    def save_views(self):
+        """Ghi nhớ trang, zoom và vị trí cuộn của mọi file đang mở, để lần sau mở lại đúng chỗ đó."""
+        self._views_timer.stop()
         views = [self.tabs.widget(i) for i in range(self.tabs.count())]
-        remember_pages([(v.path or v.source_path, v.page_idx) for v in views
+        remember_views([(v.path or v.source_path, v.view_state()) for v in views
                         if isinstance(v, DocumentView) and (v.path or v.source_path)])
 
     def remember(self, path):
@@ -4981,7 +5022,7 @@ class MainWindow(QMainWindow):
             return  # tab Bắt đầu không đóng
         if not self.confirm_discard(w):
             return
-        self.save_pages()
+        self.save_views()
         self.tabs.removeTab(i)
         w.close_doc()
         w.deleteLater()
@@ -5034,7 +5075,7 @@ class MainWindow(QMainWindow):
             if isinstance(w, DocumentView) and not self.confirm_discard(w):
                 e.ignore()
                 return
-        self.save_pages()
+        self.save_views()
         for w in views:
             if isinstance(w, DocumentView):
                 w.close_doc()

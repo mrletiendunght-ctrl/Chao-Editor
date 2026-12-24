@@ -1,5 +1,6 @@
 """Trang Bắt đầu: danh sách file đã mở bên trái, bốn thẻ chức năng chính bên phải."""
 import json
+import math
 import os
 
 from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QVariantAnimation, Signal
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 RECENT_LIMIT = 30
-LAST_PAGE_LIMIT = 300     # số file được ghi nhớ trang đang xem
+LAST_VIEW_LIMIT = 300     # số file được ghi nhớ chỗ đang xem
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -54,49 +55,53 @@ def add_recent(path):
 
 def remove_recent(path):
     _store([p for p in recent_files() if _key(p) != _key(path)])
-    pages = _last_pages()
-    if pages.pop(_key(path), None) is not None:
-        _store_last_pages(pages)
+    views = _last_views()
+    if views.pop(_key(path), None) is not None:
+        _store_last_views(views)
 
 
 def clear_recent():
     _store([])
-    _store_last_pages({})
+    _store_last_views({})
 
 
-# ================= trang đang xem của từng file =================
-def _last_pages():
-    """{file: chỉ số trang}, file xem gần nhất nằm cuối."""
+# ================= chỗ đang xem của từng file =================
+def _last_views():
+    """{file: [trang, zoom, x, y]}, file xem gần nhất nằm cuối."""
     try:
-        value = json.loads(app_settings().value("last_pages", "") or "{}")
+        value = json.loads(app_settings().value("last_views", "") or "{}")
     except (TypeError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
 
 
-def _store_last_pages(pages):
+def _store_last_views(views):
     s = app_settings()
-    s.setValue("last_pages", json.dumps(dict(list(pages.items())[-LAST_PAGE_LIMIT:]), ensure_ascii=False))
+    s.setValue("last_views", json.dumps(dict(list(views.items())[-LAST_VIEW_LIMIT:]), ensure_ascii=False))
     s.sync()
 
 
-def last_page(path):
-    """Chỉ số trang (từ 0) đang xem khi đóng file lần trước; 0 nếu chưa có."""
-    idx = _last_pages().get(_key(path), 0)
-    return idx if isinstance(idx, int) and idx > 0 else 0
+def last_view(path):
+    """[chỉ số trang (từ 0), zoom %, x, y] khi đóng file lần trước; None nếu chưa có.
+    x, y: góc trên trái của khung nhìn so với góc trang, theo đơn vị điểm PDF."""
+    v = _last_views().get(_key(path))
+    if (isinstance(v, list) and len(v) == 4 and all(type(n) in (int, float) and math.isfinite(n) for n in v)
+            and isinstance(v[0], int) and v[0] >= 0):
+        return v
+    return None
 
 
-def remember_pages(items):
-    """Ghi nhớ trang đang xem. items: danh sách (đường dẫn, chỉ số trang)."""
-    old = _last_pages()
-    pages = dict(old)
-    for path, idx in items:
+def remember_views(items):
+    """Ghi nhớ chỗ đang xem. items: danh sách (đường dẫn, [trang, zoom, x, y])."""
+    old = _last_views()
+    views = dict(old)
+    for path, state in items:
         key = _key(path)
-        if pages.get(key) != idx:
-            pages.pop(key, None)       # đưa xuống cuối: file vừa xem được giữ lâu nhất
-            pages[key] = idx
-    if pages != old:
-        _store_last_pages(pages)
+        if views.get(key) != state:
+            views.pop(key, None)       # đưa xuống cuối: file vừa xem được giữ lâu nhất
+            views[key] = state
+    if views != old:
+        _store_last_views(views)
 
 
 # ================= giao diện sáng / tối =================
