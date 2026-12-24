@@ -46,7 +46,7 @@ import pdf_ops
 import updater
 import version
 from print_dialog import PrintDialog
-from startpage import StartPage, add_recent, app_settings, logo_icon
+from startpage import StartPage, add_recent, app_settings, last_page, logo_icon, remember_pages
 
 APP_NAME = "Chao Editor"
 ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800, 1200, 1600]  # các mức gợi ý trong ô zoom
@@ -2886,6 +2886,7 @@ class DocumentView(QWidget):
         self.path = path          # None nếu file gốc là Word/Excel (chưa có đường dẫn PDF)
         self.label = label or (os.path.basename(path) if path else "Chưa đặt tên")
         self.temp_dir = None      # thư mục tạm chứa PDF chuyển từ Word/Excel
+        self.source_path = path   # file người dùng đã mở (kể cả Word/Excel), để ghi nhớ trang đang xem
         self.page_idx = 0
         self.zoom = 100
         self.dirty = False
@@ -4131,6 +4132,11 @@ class MainWindow(QMainWindow):
         self.place_item = None       # con dấu / ảnh / chữ ký đang chờ đặt lên trang
         self.view_layout = "single"   # bố cục trang: single, continuous, facing, cont_facing
         self.cover_page = False       # hai trang: trang bìa đứng riêng
+        # Ghi nhớ trang đang xem ngay khi lật trang (gom các lần lật liên tiếp), để vẫn còn khi máy tắt đột ngột
+        self._page_timer = QTimer(self)
+        self._page_timer.setSingleShot(True)
+        self._page_timer.setInterval(1000)
+        self._page_timer.timeout.connect(self.save_pages)
 
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True)
@@ -4507,6 +4513,7 @@ class MainWindow(QMainWindow):
             self.tabs.setTabText(i, view.tab_title())
         if view is self.cur():
             self.sync_toolbar()
+        self._page_timer.start()
 
     def next_tab(self):
         n = self.tabs.count()
@@ -4929,13 +4936,26 @@ class MainWindow(QMainWindow):
         # Với file Office, đường dẫn lưu là None: "Lưu" sẽ hỏi nơi lưu file PDF
         view = DocumentView(self, d, None if temp_dir else path, label)
         view.temp_dir = temp_dir
+        view.source_path = path
         view.encryption = encryption
         view.owner_only = auth == 4
         view.changed_state.connect(lambda v=view: self.on_view_state(v))
         i = self.tabs.addTab(view, view.tab_title())
         self.tabs.setCurrentIndex(i)
         self.remember(path)
-        self.statusBar().showMessage(f"Đã mở: {path}")
+        page = min(last_page(path), d.page_count - 1)
+        if page > 0:
+            view.go_to(page)
+            self.statusBar().showMessage(f"Đã mở: {path} (trang {page + 1}, đang xem lần trước)")
+        else:
+            self.statusBar().showMessage(f"Đã mở: {path}")
+
+    def save_pages(self):
+        """Ghi nhớ trang đang xem của mọi file đang mở, để lần sau mở lại đúng trang đó."""
+        self._page_timer.stop()
+        views = [self.tabs.widget(i) for i in range(self.tabs.count())]
+        remember_pages([(v.path or v.source_path, v.page_idx) for v in views
+                        if isinstance(v, DocumentView) and (v.path or v.source_path)])
 
     def remember(self, path):
         """Đưa file lên đầu danh sách Gần đây của trang Bắt đầu."""
@@ -4961,6 +4981,7 @@ class MainWindow(QMainWindow):
             return  # tab Bắt đầu không đóng
         if not self.confirm_discard(w):
             return
+        self.save_pages()
         self.tabs.removeTab(i)
         w.close_doc()
         w.deleteLater()
@@ -5013,6 +5034,7 @@ class MainWindow(QMainWindow):
             if isinstance(w, DocumentView) and not self.confirm_discard(w):
                 e.ignore()
                 return
+        self.save_pages()
         for w in views:
             if isinstance(w, DocumentView):
                 w.close_doc()
