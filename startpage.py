@@ -1,4 +1,5 @@
 """Trang Bắt đầu: danh sách file đã mở bên trái, bốn thẻ chức năng chính bên phải."""
+import json
 import os
 
 from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QVariantAnimation, Signal
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 RECENT_LIMIT = 30
+LAST_PAGE_LIMIT = 300     # số file được ghi nhớ trang đang xem
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -52,10 +54,49 @@ def add_recent(path):
 
 def remove_recent(path):
     _store([p for p in recent_files() if _key(p) != _key(path)])
+    pages = _last_pages()
+    if pages.pop(_key(path), None) is not None:
+        _store_last_pages(pages)
 
 
 def clear_recent():
     _store([])
+    _store_last_pages({})
+
+
+# ================= trang đang xem của từng file =================
+def _last_pages():
+    """{file: chỉ số trang}, file xem gần nhất nằm cuối."""
+    try:
+        value = json.loads(app_settings().value("last_pages", "") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _store_last_pages(pages):
+    s = app_settings()
+    s.setValue("last_pages", json.dumps(dict(list(pages.items())[-LAST_PAGE_LIMIT:]), ensure_ascii=False))
+    s.sync()
+
+
+def last_page(path):
+    """Chỉ số trang (từ 0) đang xem khi đóng file lần trước; 0 nếu chưa có."""
+    idx = _last_pages().get(_key(path), 0)
+    return idx if isinstance(idx, int) and idx > 0 else 0
+
+
+def remember_pages(items):
+    """Ghi nhớ trang đang xem. items: danh sách (đường dẫn, chỉ số trang)."""
+    old = _last_pages()
+    pages = dict(old)
+    for path, idx in items:
+        key = _key(path)
+        if pages.get(key) != idx:
+            pages.pop(key, None)       # đưa xuống cuối: file vừa xem được giữ lâu nhất
+            pages[key] = idx
+    if pages != old:
+        _store_last_pages(pages)
 
 
 # ================= giao diện sáng / tối =================

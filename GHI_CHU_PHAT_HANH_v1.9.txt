@@ -1,0 +1,4 @@
+Chao Editor 1.9
+
+- Ghi nhớ trang đang xem của từng file: đóng file hoặc tắt phần mềm rồi mở lại thì hiện đúng trang đang xem lần trước. Nhớ 300 file gần nhất, kể cả file Word / Excel mở để xem.
+- Xóa file khỏi danh sách Gần đây thì phần mềm cũng quên trang đã nhớ của file đó.
