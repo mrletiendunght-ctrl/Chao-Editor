@@ -57,7 +57,7 @@ Mỗi file mở trong một tab riêng. Tên tab có dấu **\*** nghĩa là ch�
 - Bấm đúp file PDF trong thư mục, nếu đã đặt Chao Editor làm phần mềm mở PDF (xem mục 1).
 - Hoặc nhấp một mục trong danh sách **Gần đây**.
 - File có mật khẩu: phần mềm hỏi mật khẩu.
-- Mở lại file đã xem: phần mềm hiện đúng **trang đang xem lần trước** (nhớ 300 file gần nhất). Muốn về đầu file, nhấn nút **«**. Xóa file khỏi danh sách **Gần đây** thì phần mềm cũng quên trang đã nhớ.
+- Mở lại file đã xem: phần mềm hiện đúng **trang, mức zoom và vị trí cuộn lần trước** (nhớ 300 file gần nhất). Muốn về đầu file, nhấn nút **«**. Xóa file khỏi danh sách **Gần đây** thì phần mềm cũng quên chỗ đã nhớ.
 
 ### Đọc file Office
 
